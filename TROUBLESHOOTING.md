@@ -136,13 +136,52 @@ ros2 daemon stop && ros2 daemon start
 
 ---
 
+## Issue 6: Simulation Frozen — RViz Shows Only Base Link
+
+**Symptom:** After launching the simulation, RViz only displays the robot base link. The full URDF model does not load, and the robot arm links are missing.
+
+**Root cause:** The Gazebo-to-ROS `/clock` bridge (`parameter_bridge`) is in a zombie state. With `use_sim_time:=true`, all ROS nodes (including `joint_state_publisher`) wait for `/clock`. When the bridge doesn't forward clock messages, the chain breaks:
+- `/clock` not published → `joint_state_publisher` frozen → `/joint_states` empty → `robot_state_publisher` has no joint data → RViz only shows the base link (the only link that doesn't need joint data).
+
+**Diagnosis:**
+```bash
+# Check if /clock is actually delivering messages (not just registered)
+ros2 topic hz /clock --window 3
+# If no output after 5 seconds → clock bridge is broken
+
+# Verify Gazebo itself is running fine
+ign topic -e -t /world/empty/stats -n 1
+# Should show sim_time advancing and real_time_factor > 0
+
+# Check /franka/joint_states (from controller_manager, bypasses clock issue)
+ros2 topic hz /franka/joint_states --window 3
+# If this shows ~1kHz → Gazebo + controllers are fine, only the bridge is broken
+```
+
+**Fix:** Force-kill ALL processes (use `-9` to avoid zombies) and relaunch from scratch:
+```bash
+pkill -9 -f "ign gazebo"; pkill -9 -f parameter_bridge; pkill -9 -f ros2_control
+pkill -9 -f storm_mppi; pkill -9 -f robot_state_pub; pkill -9 -f rviz
+pkill -9 -f joint_state
+sleep 3
+ros2 daemon stop && ros2 daemon start
+```
+Then relaunch the simulation. Restarting just the bridge alone does NOT work — the new bridge process won't connect to the existing Gazebo's Ignition transport domain.
+
+**Common trigger:** Switching between real robot and simulation launches without fully killing all processes. The real robot launch uses `FrankaHardwareInterface` and the simulation uses `IgnitionSystem` — they share the same ROS topic names but different backends, so leftover processes from one mode corrupt the other.
+
+**Will this recur after container restart?** NO — fresh container has no zombie processes.
+
+---
+
 ## Clean Launch Procedure (Simulation)
 
 ```bash
-# 1. Clean up (skip if fresh container)
-pkill -f "ign gazebo"; pkill -f ros2_control_node; pkill -f storm_mppi
-pkill -f robot_state_publisher; pkill -f controller_manager; pkill -f parameter_bridge
-sleep 2
+# 1. Clean up (skip if fresh container) — use -9 to avoid zombies
+pkill -9 -f "ign gazebo"; pkill -9 -f ros2_control_node; pkill -9 -f storm_mppi
+pkill -9 -f robot_state_publisher; pkill -9 -f controller_manager; pkill -9 -f parameter_bridge
+pkill -9 -f rviz; pkill -9 -f joint_state
+sleep 3
 
 # 2. Restart ROS 2 daemon
 source /opt/ros/humble/setup.bash
@@ -164,3 +203,4 @@ ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py \
 | Gripper crash | **YES** | Always pass `load_gripper:=false` |
 | Stale daemon | **LIKELY** | Always run `ros2 daemon stop && ros2 daemon start` |
 | Stale URDF/controllers | **NO** | Fresh container = clean state |
+| Sim frozen (clock bridge) | **NO** | Always `pkill -9` before switching real↔sim |
