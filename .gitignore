@@ -1,0 +1,17 @@
+# Build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Log files
+*.out
+
+# IDE
+.vscode/
+*.swp
+
+# NVIDIA/Isaac cache
+_isaac_sim/
