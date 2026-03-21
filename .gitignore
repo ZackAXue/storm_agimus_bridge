@@ -1,17 +1,38 @@
 # Build artifacts
+build/
+install/
+log/
 ros2_ws/build/
 ros2_ws/install/
 ros2_ws/log/
 __pycache__/
 *.pyc
 *.egg-info/
+*.egg
+dist/
+*.so
 
 # Log files
 *.out
+*.log
 
 # IDE
 .vscode/
 *.swp
+*~
 
 # NVIDIA/Isaac cache
 _isaac_sim/
+
+# Python
+.pytest_cache/
+.mypy_cache/
+
+# Model weights / data (if generated locally)
+*.pt
+*.pth
+*.onnx
+
+# OS
+.DS_Store
+Thumbs.db
