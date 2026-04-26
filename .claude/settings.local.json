@@ -5,7 +5,9 @@
       "Bash(nvidia-smi)",
       "Bash(tmux capture-pane:*)",
       "Bash(GIT_OPTIONAL_LOCKS=0 git -C /workspace ls-tree HEAD)",
-      "Bash(GIT_OPTIONAL_LOCKS=0 git status *)"
+      "Bash(GIT_OPTIONAL_LOCKS=0 git status *)",
+      "Read(//tmp/**)",
+      "Bash(ulimit -c)"
     ]
   }
 }

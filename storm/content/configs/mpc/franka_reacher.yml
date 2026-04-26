@@ -97,7 +97,7 @@ cost:
     gaussian_params: {'n':0, 'c':0.5, 's':0, 'r':5.0}
     
   primitive_collision:
-    weight: 500.0
+    weight: 2000.0
     distance_threshold: 0.05
     violation_clip_max: 0.2
     violation_scale: 0.25
@@ -192,9 +192,9 @@ mppi:
 
   cat_primitive_collision:
     enabled: true
-    p_max: 0.01
-    tau_c: 0.95
-    tau_b: 0.95 # Shift used in both cats
+    p_max: 0.5      # was 0.01 — at worst violation, kill ~50% of rollouts per step
+    tau_c: 0.90     # was 0.95 — slightly more responsive EMA
+    tau_b: 0.90     # was 0.95
     eps: 1.0e-6
     distance_threshold: 0.05
     violation_clip_max: 0.2
