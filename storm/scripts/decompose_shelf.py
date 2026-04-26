@@ -56,6 +56,20 @@ _MIN_SLAB_CLUSTER_THICKNESS = 0.020
 # constant for the cube's thickness dimension.
 _SLAB_NOMINAL_THICKNESS = 0.015
 
+# Cross-section of the four corner columns. The EKENABBEN columns are slender
+# square posts; 35 mm is a reasonable nominal value that matches the IKEA
+# product spec. A degenerate mesh with bbox dims < 70 mm in either lateral
+# direction will collide with the corner-placement formula in
+# `_extract_columns`; we do not guard against this because all real furniture
+# meshes far exceed that scale.
+_COLUMN_CROSS_SECTION = 0.035
+
+# Y-coordinate cluster threshold for grouping horizontal-face centroids into
+# slab levels. 50 mm cleanly merges a plank's top and bottom faces (typical
+# panel ~15-25 mm thick) into one cluster while keeping distinct shelf levels
+# (typically separated by 15-35 cm) apart.
+_SLAB_CLUSTER_EPS = 0.05
+
 
 @dataclass
 class _Cube:
@@ -64,7 +78,7 @@ class _Cube:
     mesh_center: tuple[float, float, float]   # box center in mesh frame
 
 
-def _slab_clusters(mesh: trimesh.Trimesh, eps: float = 0.05) -> list[float]:
+def _slab_clusters(mesh: trimesh.Trimesh, eps: float = _SLAB_CLUSTER_EPS) -> list[float]:
     """Cluster Y-centroids of horizontal faces into slab levels.
 
     Filters out clusters with vertical spread below `_MIN_SLAB_CLUSTER_THICKNESS`
@@ -113,7 +127,7 @@ def _extract_slabs(mesh: trimesh.Trimesh, slab_y: Iterable[float]) -> list[_Cube
     return cubes
 
 
-def _extract_columns(mesh: trimesh.Trimesh, cross_section: float = 0.035) -> list[_Cube]:
+def _extract_columns(mesh: trimesh.Trimesh, cross_section: float = _COLUMN_CROSS_SECTION) -> list[_Cube]:
     """Four full-height columns at the corners of the mesh bounding box."""
     bbox_max = mesh.vertices.max(axis=0)
     bbox_min = mesh.vertices.min(axis=0)
