@@ -5,10 +5,10 @@ pick_place_task_manager:
     ee_frame: fer_hand_tcp
 
     pick_frame: fer_link0
-    pick_xyzquat: [0.60, -0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
+    pick_xyzquat: [0.40, -0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
 
     place_frame: fer_link0
-    place_xyzquat: [0.60, 0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
+    place_xyzquat: [0.40, 0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
 
     pregrasp_offset: [0.0, 0.0, 0.10]
     lift_offset: [0.0, 0.0, 0.15]
