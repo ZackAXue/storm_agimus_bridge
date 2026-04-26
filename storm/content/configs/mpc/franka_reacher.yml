@@ -97,7 +97,7 @@ cost:
     gaussian_params: {'n':0, 'c':0.5, 's':0, 'r':5.0}
     
   primitive_collision:
-    weight: 1.0
+    weight: 500.0
     distance_threshold: 0.05
     violation_clip_max: 0.2
     violation_scale: 0.25
@@ -191,7 +191,7 @@ mppi:
     knot_scale: 4
 
   cat_primitive_collision:
-    enabled: false
+    enabled: true
     p_max: 0.01
     tau_c: 0.95
     tau_b: 0.95 # Shift used in both cats
