@@ -8,7 +8,7 @@ pick_place_task_manager:
     pick_xyzquat: [0.30, -0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
 
     place_frame: fer_link0
-    place_xyzquat: [0.55, 0.20, 0.52, 0.0, -0.7071068, 0.0, 0.7071068]
+    place_xyzquat: [0.50, 0.20, 0.52, 0.0, 0.7071068, 0.0, 0.7071068]
 
     pregrasp_offset: [-0.10, 0.0, 0.0]
     lift_offset: [0.0, 0.0, 0.15]
