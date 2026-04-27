@@ -1,6 +1,6 @@
 # MPPI Collision Obstacles — Status & Progress
 
-**Last updated:** 2026-04-27
+**Last updated:** 2026-04-27 (shelf-place task variant in progress)
 **Branch:** `master` (committed locally; outer repo ahead of `origin/master` by ~12 commits, inner `storm_agimus_bridge` repo by 4)
 
 This document is the single reference for what MPPI's primitive-collision SDF
@@ -224,9 +224,97 @@ the Python bridge package, run
 - Pulled pick/place forward to `(0.40, ±0.30, 0.20)` so the gripper has clear space in front of the shelf; barrier disabled.
 - Verified end-to-end: full pick→place cycle completes with no `vs shelf_*` WARNs, no false reds.
 
+### 2026-04-27 — shelf-place task variant (in progress)
+
+Adding a `task:={floor,shelf}` launch arg to `pick_place_sim_isaacsim.launch.py`
+so the operator selects which scene to demo. Floor task unchanged; shelf task
+picks the cube from `(0.30, −0.30, 0.20)` and places it on the close-shelf's
+middle slab using a frontal grasp.
+
+- **Spec:** [`docs/superpowers/specs/2026-04-27-shelf-place-task-design.md`](superpowers/specs/2026-04-27-shelf-place-task-design.md)
+- **Plan:** [`docs/superpowers/plans/2026-04-27-shelf-place-task.md`](superpowers/plans/2026-04-27-shelf-place-task.md)
+
+#### Design (current)
+
+| | Floor task (default) | Shelf task (`task:=shelf`) |
+|---|---|---|
+| World yaml | `pick_place_world.yml` (shelf at 0.80) | `pick_place_world_shelf_close.yml` (shelf at 0.45) |
+| Pick xyzquat | `(0.40, −0.30, 0.20, 1, 0, 0, 0)` | `(0.30, −0.30, 0.20, 1, 0, 0, 0)` |
+| Place xyzquat | `(0.40, +0.30, 0.20, 1, 0, 0, 0)` top-down | `(0.50, +0.20, 0.52, 0, +0.7071068, 0, 0.7071068)` frontal |
+| pregrasp_offset | `(0, 0, +0.10)` vertical | `(−0.10, 0, 0)` along −X |
+| retreat_offset | `(0, 0, +0.10)` vertical | `(−0.10, 0, 0)` along −X |
+| lift_offset | `(0, 0, +0.15)` (vertical, post-pick) | same |
+
+The launch file looks up an `(object_yaml, task_manager_yaml, world_yaml)`
+3-tuple from a module-scope `_TASK_TO_FILES` dict and passes the world
+basename as a `storm_world` ROS-param override to `storm_planner_node`. No
+bridge code was modified.
+
+#### Files changed (so far)
+
+- **NEW:** `storm/content/configs/gym/pick_place_world_shelf_close.yml`
+  (regenerable via `decompose_shelf.py --x 0.45`).
+- **NEW:** `ros2_ws/src/storm_pick_place_demo/config/object_manager_params_shelf.yaml`
+  (sibling of `object_manager_params.yaml`, only place pose differs).
+- **NEW:** `ros2_ws/src/storm_pick_place_demo/config/pick_place_task_manager_params_shelf.yaml`
+  (sibling of `pick_place_task_manager_params.yaml`, place pose + frontal-grasp
+  offsets differ).
+- **MODIFIED:** `ros2_ws/src/storm_pick_place_demo/launch/pick_place_sim_isaacsim.launch.py`
+  (added `task` arg with `choices=["floor","shelf"]`, 3-tuple `_TASK_TO_FILES`
+  dict, `storm_world` parameter override).
+
+#### Validation status
+
+| Plan task | What | Status |
+|---|---|---|
+| 1 | Create `object_manager_params_shelf.yaml` | ✓ committed |
+| 2 | Create `pick_place_task_manager_params_shelf.yaml` | ✓ committed |
+| 3 | Generate close-shelf world yaml at x=0.45 | ✓ committed (regenerated from x=0.50 → x=0.45 per user pref) |
+| 4 | Wire launch file (`task` arg + `storm_world` override) | ✓ committed |
+| 5 | Floor smoke (regression guard) | ✓ pass (after PyTorch reinstall — see Section 6 of `troubleshooting.md`) |
+| 6 | `task:=shelf` static visual | **partial** — markers were placed, but qy quaternion sign was wrong (gripper faced base, not shelf); refined `(0, +0.7071068, 0, +0.7071068)` and shelf moved x=0.50 → x=0.45 per user request. **User to re-verify.** |
+| 7 | `task:=shelf` full cycle | not yet started |
+| 8 | Tuning contingency (conditional, p_max ↘ 0.2) | only if Task 7 fails |
+| 9 | `task:=foo` choices rejection | already verified during initial impl (`ros2 launch ... --show-args` smoke) |
+
+#### Detours during this iteration
+
+1. **Reachability pivot** — original spec proposed place at `(0.85, +0.20, 0.52)` with top-down grasp. User-side validation showed that's beyond Franka FER's ~0.855 m reach. Pivoted to closer shelf + frontal grasp (committed as `1ae26a8`, `ef3fc40`, `930d2fa`, `fe6bcf5`).
+2. **PyTorch reloc-type error** — bridge crashed at startup with `unexpected reloc type 0x08000001` on first re-launch. Root cause: cu128 PyTorch reinstall (RTX 5090 / sm_120) doesn't persist across container rebuilds. Fix: re-run the two `pip3 install` lines from `troubleshooting.md` Section 6. Permanent fix is a Dockerfile change (pending).
+3. **Quaternion sign bug** — frontal-grasp quat written as `(0, −0.7071068, 0, 0.7071068)` is a −90° rotation about world Y, mapping EE +Z → world −X (gripper faces base). Correct rotation is +90° about world Y, quat `(0, +0.7071068, 0, +0.7071068)`. Fixed in commit `be33b03`.
+4. **Shelf placement preference** — user iteratively tightened from x=0.80 → x=0.50 → x=0.45. Slab x extent at shelf=0.45 is `[0.2725, 0.6275]`, so the place pose `(0.50, …)` sits 0.05 m back of slab front. Reachability: place ~0.75 m, frontal pregrasp ~0.69 m, both comfortably inside 0.855 m envelope.
+
+#### How to tune the shelf yourself (no Claude needed)
+
+- **Move the shelf** — re-run `storm/scripts/decompose_shelf.py --x <new_x>` and pipe into `pick_place_world_shelf_close.yml` (recipe in spec or in the plan's Task 3). No rebuild needed; bridge re-reads at planner init.
+- **Change place pose** — edit BOTH `object_manager_params_shelf.yaml` (marker, identity quat) AND `pick_place_task_manager_params_shelf.yaml` (TCP goal, frontal quat). The pose is duplicated by design — the two-file pose-duplication trap is acknowledged out-of-scope in the spec.
+- **Slab x extent for shelf at world_x = X:** `[X − 0.1775, X + 0.1775]`. Place x must be in this range for the cube to actually rest on the slab.
+- **Reach envelope:** place radial = `√(x² + 0.04 + 0.27)`; max ~0.855 m gives place x ≤ 0.65. Frontal pregrasp sits at place x − 0.10 so it's always closer to base than the place.
+
+#### Next session pickup
+
+1. Re-launch `task:=shelf` (with `armed:=false` first, then `armed:=true`) and confirm:
+   - Shelf renders with slabs at x=0.45 (closer than the 0.50 the user previously saw).
+   - `pp_place_target` marker sits inside the middle compartment at `(0.50, +0.20, 0.52)`.
+   - Gripper EE +Z (the approach axis) points **into the shelf** (world +X), not toward the base, during PLACE_PREGRASP.
+2. If static visual passes, run armed full cycle and check the three Task-7 criteria (no `vs shelf_*` WARNs, no red collision spheres, task manager loops `PLACE_RETREAT → PICK_PREGRASP`).
+3. If a phase stalls, fall through to Task 8 (lower `cat_primitive_collision.p_max` to 0.2 in `storm/content/configs/mpc/franka_reacher.yml`) — separate commit so it's revertable.
+4. Once Tasks 6 and 7 pass, dispatch the final code reviewer (Task #13 in the agentic todo list).
+
 ### Commit history (newest first, outer repo)
 
 ```
+be33b03 shelf-task: shelf to (0.45,0,0); fix frontal grasp quat sign
+fe6bcf5 docs: revise shelf-place spec/plan for closer shelf + frontal grasp
+930d2fa launch: add storm_world override per task; map task to (obj, task, world) 3-tuple
+ef3fc40 shelf configs: closer pick/place + frontal grasp + −X pregrasp/retreat
+1ae26a8 add pick_place_world_shelf_close.yml for shelf-task close placement
+0051e04 wire task:={floor,shelf} arg into pick_place_sim_isaacsim launch
+e8dbe10 add pick_place_task_manager_params_shelf.yaml (goal on middle slab)
+cc59396 add object_manager_params_shelf.yaml (place on middle slab)
+09e3e32 docs: implementation plan for shelf-place task variant
+1f1ba4f docs: design spec for shelf-place task variant
+a1ac4fc docs: status summary of MPPI collision obstacles and progress
 1143dea move pick/place forward and disable pp_barrier for shelf scene
 c31ba26 bump storm_agimus_bridge: switch storm_world to pick_place_world.yml
 b65a8b4 add pick_place_world.yml (floor slab + EKENABBEN 7-cube shelf)
