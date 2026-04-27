@@ -18,14 +18,16 @@ from launch_ros.substitutions import FindPackageShare
 from agimus_demos_common.launch_utils import generate_default_franka_args, generate_include_launch
 from agimus_demos_common.static_transform_publisher_node import static_transform_publisher_node
 
-_TASK_TO_FILES: dict[str, tuple[str, str]] = {
+_TASK_TO_FILES: dict[str, tuple[str, str, str]] = {
     "floor": (
         "object_manager_params.yaml",
         "pick_place_task_manager_params.yaml",
+        "pick_place_world.yml",
     ),
     "shelf": (
         "object_manager_params_shelf.yaml",
         "pick_place_task_manager_params_shelf.yaml",
+        "pick_place_world_shelf_close.yml",
     ),
 }
 
@@ -70,7 +72,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     task_str = context.perform_substitution(LaunchConfiguration("task"))
-    obj_basename, task_basename = _TASK_TO_FILES[task_str]
+    obj_basename, task_basename, world_basename = _TASK_TO_FILES[task_str]
 
     arm_id_str = context.perform_substitution(arm_id)
     base_frame = f"{arm_id_str}_link0"
@@ -106,7 +108,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
         name="storm_mppi_planner",
-        parameters=[{"use_sim_time": True}, storm_yaml, {"armed": armed_param}],
+        parameters=[{"use_sim_time": True}, storm_yaml, {"armed": armed_param, "storm_world": world_basename}],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
     )
