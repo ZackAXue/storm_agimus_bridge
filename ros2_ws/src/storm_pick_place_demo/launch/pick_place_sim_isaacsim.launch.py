@@ -18,6 +18,17 @@ from launch_ros.substitutions import FindPackageShare
 from agimus_demos_common.launch_utils import generate_default_franka_args, generate_include_launch
 from agimus_demos_common.static_transform_publisher_node import static_transform_publisher_node
 
+_TASK_TO_FILES: dict[str, tuple[str, str]] = {
+    "floor": (
+        "object_manager_params.yaml",
+        "pick_place_task_manager_params.yaml",
+    ),
+    "shelf": (
+        "object_manager_params_shelf.yaml",
+        "pick_place_task_manager_params_shelf.yaml",
+    ),
+}
+
 
 def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescriptionEntity]:
     arm_id = LaunchConfiguration("arm_id")
@@ -58,6 +69,9 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         parameters=[{"robot_description": environment_description, "use_sim_time": True}],
     )
 
+    task_str = context.perform_substitution(LaunchConfiguration("task"))
+    obj_basename, task_basename = _TASK_TO_FILES[task_str]
+
     arm_id_str = context.perform_substitution(arm_id)
     base_frame = f"{arm_id_str}_link0"
     tf_env = static_transform_publisher_node(
@@ -75,7 +89,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     obj_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_pick_place_demo"), "config", "object_manager_params.yaml"]
+        [FindPackageShare("storm_pick_place_demo"), "config", obj_basename]
     )
     object_manager_node = Node(
         package="storm_pick_place_demo",
@@ -98,7 +112,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     task_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_pick_place_demo"), "config", "pick_place_task_manager_params.yaml"]
+        [FindPackageShare("storm_pick_place_demo"), "config", task_basename]
     )
     task_node = Node(
         package="storm_pick_place_demo",
@@ -153,6 +167,12 @@ def generate_launch_description():
             default_value="true",
             description="Launch RViz2 (disable for headless smoke tests).",
             choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "task",
+            default_value="floor",
+            description="Goal selector: 'floor' (in front of shelf) or 'shelf' (middle-slab top).",
+            choices=list(_TASK_TO_FILES.keys()),
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])
