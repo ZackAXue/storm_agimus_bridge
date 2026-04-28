@@ -2,7 +2,8 @@
 
 **Date:** 2026-04-27
 **Status:** Draft (pending implementation plan)
-**Scope:** v1 — Isaac Sim, fixed scene, A→B pick-and-place only
+**Scope:** v1 — Sim, fixed scene, A→B pick-and-place only, floor variant
+**Baseline launch:** `ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true` (default `task:=floor`)
 
 ## 1. Goal
 
@@ -37,6 +38,7 @@ At inference, the diffused `q_seq` will be double-differentiated (or spline-fitt
 - Scene randomization / cube re-spawn service.
 - A new dedicated A→B-only task (deferred — user will build later).
 - Modifying STORM internals or the bridge node.
+- **Cube physics / cube-on-shelf success verification.** The current demo does not simulate a cube — `object_manager_node` only publishes the configured pickup/place *target* poses as TF + markers; the gripper closes on air. Adding cube physics would be its own project. v1 success is purely motion-based (see §5.4).
 
 ## 3. What "nominal control" means in this codebase
 
@@ -67,9 +69,9 @@ mean_action  ←  ddq                                # warm-start
             │  Isaac Sim + ros2_control + storm_agimus_bridge          │
             │  (existing demo, untouched except for §4.1)              │
             └──────────────────────────────────────────────────────────┘
-                  │                           │                  │
-   /joint_states  │   <LFC control topic>     │  /goal_pose      │  cube pose (sim GT)
-   (~1 kHz)       │   (50 Hz, LFC msg)        │  (per phase)     │
+                  │                           │
+   /joint_states  │   /storm_mppi_planner/control     │  /goal_pose
+   (~1 kHz)       │   (50 Hz, LFC msg)                │  (per phase)
                   ▼                           ▼                  ▼
             ┌─────────────────────────────────────────────────────────┐
             │  mppi_dataset_recorder  (NEW ROS 2 Python pkg)          │
@@ -77,7 +79,7 @@ mean_action  ←  ddq                                # warm-start
             │  - tick-aligned per-row buffer                          │
             │  - cycle segmenter (PREGRASP edges)                     │
             │  - direction classifier (A2B vs B2A)                    │
-            │  - success classifier (phase==DONE & cube-on-shelf)     │
+            │  - success classifier (phase==DONE, no timeout)         │
             │  - async HDF5 writer (background thread + Queue)        │
             └─────────────────────────────────────────────────────────┘
                                   │
@@ -85,11 +87,14 @@ mean_action  ←  ddq                                # warm-start
                        data/episodes/<run_id>/ep_NNNN.h5
 ```
 
-### 4.1 Single edit to existing code
+### 4.1 Edits to existing code (two small additions)
 
-`pick_place_task_manager_node.py` gets a `/pick_place/phase` (`std_msgs/String`) publisher that fires inside `_enter_phase()`. ~5 lines including pub creation in `__init__`. No behavior change.
+Both edits live in `pick_place_task_manager_node.py`:
 
-This is the only modification to existing code. The recorder itself is a new, separately-launched package.
+1. **`/pick_place/phase` publisher** (`std_msgs/String`, RELIABLE QoS, depth=10). Created in `__init__`; published inside `_enter_phase()`. ~6 lines.
+2. **`n_cycles` parameter** (int, default `-1` = infinite, preserves current `loop_forever: true` behaviour). When `n_cycles > 0`, the `_advance_from(RETREAT)` branch transitions to `Phase.DONE` once `_completed_cycles >= n_cycles`, otherwise current logic. ~5 lines.
+
+Total addition to existing code: ~11 lines, no behavior change to today's defaults. The recorder itself is a new, separately-launched package.
 
 ### 4.2 New package layout
 
@@ -144,7 +149,6 @@ def on_control(msg):
         tau_ff      = msg.feedforward.data,
         goal_pose   = pose_to_xyzquat(latest_goal_pose),
         phase       = PHASE_ENUM[latest_phase],
-        cube_pose_gt= pose_to_xyzquat(latest_cube_pose),
     )
     active_episode.append(row)
 ```
@@ -173,21 +177,22 @@ direction = "A2B" if dist(first_pregrasp_goal_xy, A_xy) < dist(first_pregrasp_go
 
 ### 5.4 Success classification (whole-episode, A→B only kept)
 
+Phase-based only (no cube physics in this codebase — see §2). The task manager already
+gates each non-gripper phase transition on EE-pose tolerance (`pos_tolerance=0.02 m`,
+`rot_tolerance_rad=0.6`, `pick_place_task_manager_node.py:198–199`), so reaching `DONE`
+without timeout means the robot followed the full 8-phase trajectory within tolerance.
+
 ```python
 def classify(ep):
     if ep.direction != "A2B":            return "drop_wrong_direction"
-    if ep.aborted:                       return "drop_aborted"
-    if not reached_phase(ep, DONE):      return "drop_not_done"
-    cube_xy_err = norm(ep.cube_pose_gt[-1, :2] - B_xy)        # B is the A→B place target
-    cube_z_err  = abs(ep.cube_pose_gt[-1, 2] - shelf_top_z)
-    if cube_xy_err > tol_xy:             return "drop_cube_xy"
-    if cube_z_err  > tol_z:              return "drop_cube_z"
-    if not held_for(ep, last_n_secs=0.5,
-                    cube_in_tolerance=True): return "drop_not_settled"
+    if ep.aborted:                       return "drop_aborted"        # phase timeout
+    if not reached_phase(ep, DONE):      return "drop_not_done"        # never finalized
+    if ep.n_ticks < min_ticks:           return "drop_too_short"       # sanity
     return "keep"
 ```
 
-Defaults (override in launch): `tol_xy = 0.04 m`, `tol_z = 0.02 m`, `settle_window = 0.5 s`.
+Defaults (override in launch): `min_ticks = 100` (~2 s @ 50 Hz; guards against degenerate
+truncated episodes from unexpected restarts).
 
 ### 5.5 Async write path
 
@@ -224,16 +229,13 @@ ep_NNNN.h5
 │   ├── success            : bool   = True
 │   ├── direction          : str    = "A2B"
 │   ├── cycle_index        : int    = 0
-│   ├── seed               : int    (sim seed if set, else -1)
 │   ├── world_yaml_sha     : str
 │   ├── control_dt         : float  = 0.02
 │   ├── n_ticks            : int    = T
 │   ├── duration_sec       : float
-│   ├── A_xy               : float[2]
-│   ├── B_xy               : float[2]
-│   ├── shelf_top_z        : float
-│   ├── tol_xy             : float
-│   ├── tol_z              : float
+│   ├── A_xy               : float[2]    # source: object_manager pick_xyzquat[:2]
+│   ├── B_xy               : float[2]    # source: object_manager place_xyzquat[:2]
+│   ├── min_ticks          : int         # success-filter threshold used
 │   └── recorder_version   : str
 └── datasets/             (each [T, …], dtype=float64 except phase)
     ├── t                  [T]            # seconds since episode start
@@ -243,8 +245,7 @@ ep_NNNN.h5
     ├── dq_cmd             [T, 7]
     ├── tau_ff             [T, 7]
     ├── goal_pose          [T, 7]         # xyz + quat (xyzw)  ← X source
-    ├── phase              [T]            # uint8 enum
-    └── cube_pose_gt       [T, 7]         # xyz + quat (xyzw)
+    └── phase              [T]            # uint8 enum
 ```
 
 ### 6.3 Phase enum
@@ -272,26 +273,25 @@ The existing `pick_place_task_manager_node` already pingpongs A↔B for `n_cycle
 | Topic | Type | Rate | Use |
 |---|---|---|---|
 | `/joint_states` | `sensor_msgs/JointState` | ~1 kHz | `q_meas`, `dq_meas` |
-| `<LFC control topic>` *(name TBD §10)* | `linear_feedback_controller_msgs/Control` | 50 Hz | `q_cmd`, `dq_cmd`, `tau_ff`; **clock source** |
+| `/storm_mppi_planner/control` | `linear_feedback_controller_msgs/Control` | 50 Hz | `q_cmd`, `dq_cmd`, `tau_ff`; **clock source** |
 | `/goal_pose` | `geometry_msgs/PoseStamped` | per phase | `goal_pose` |
 | `/pick_place/phase` *(NEW)* | `std_msgs/String` | per phase | segmentation, phase label |
-| cube ground-truth pose *(name TBD §10)* | `geometry_msgs/PoseStamped` | ≥10 Hz | `cube_pose_gt`, success check |
 
 ### 7.3 Launch wrapper
 
 `launch/collect.launch.py` composes:
-1. existing `pick_place_sim_isaacsim.launch.py` with `armed:=true`, `gz_headless:=true`, `n_cycles:=<arg>`
-2. the new `recorder_node` with `output_dir:=<arg>`, `record:=true`
+1. existing `pick_place_sim_isaacsim.launch.py` with `armed:=true`, `gz_headless:=true`, and the new task-manager param `n_cycles:=<arg>` (passed via launch param override)
+2. the new `recorder_node` with `output_dir:=<arg>`
 
-Top-level args: `n_cycles` (default 1000), `output_dir` (default `data/episodes/<timestamp>`), `tol_xy`, `tol_z`, `A_xy`, `B_xy`, `shelf_top_z`. All flow through to either the sim launch or the recorder.
+Top-level args: `n_cycles` (default 1000), `output_dir` (default `data/episodes/<UTC-timestamp>`), `min_ticks` (default 100), `A_xy` and `B_xy` (defaults read from `object_manager_params.yaml`: `[0.40, -0.30]` and `[0.40, 0.30]`).
 
-Default behavior of the existing demo path (no recorder) is byte-identical to today.
+Default behavior of the existing demo path (no recorder, `n_cycles=-1`) is byte-identical to today.
 
 ## 8. Volumes & success rate
 
-- Per row: ~100 floats × 8 bytes ≈ 0.8 KB. Per tick (50 Hz) → 40 KB/s.
-- Per episode (~15 s, T≈750): ~600 KB raw, ~1.5 MB after HDF5 metadata.
-- 1000 cycles × 50% A→B × ~80% success ≈ **~400 successful A→B episodes**, ~600 MB on disk.
+- Per row: ~50 floats × 8 bytes ≈ 0.4 KB. Per tick (50 Hz) → 20 KB/s.
+- Per episode (~15 s, T≈750): ~300 KB raw, ~1 MB after HDF5 metadata.
+- 1000 cycles × 50% A→B × expected ≥90% no-timeout ≈ **~450 successful A→B episodes**, ~450 MB on disk.
 - Wall clock: ~15 s/cycle × 1000 cycles ≈ 4 hours unattended.
 
 ## 9. Testing
@@ -300,7 +300,7 @@ Default behavior of the existing demo path (no recorder) is byte-identical to to
 
 | Test | Asserts |
 |---|---|
-| `test_success_check.py` | tolerance edge cases; held-for logic (0.4 s in tolerance → drop, 0.6 s → keep) |
+| `test_success_check.py` | direction filter; aborted-phase drop; not-DONE drop; min_ticks drop; happy path keep |
 | `test_direction_classifier.py` | goal near A → "A2B"; near B → "B2A"; midway → ValueError |
 | `test_episode_writer.py` | round-trip of synthetic episode dict via HDF5; dtypes preserved (`float64`); attrs match |
 | `test_segmenter.py` | scripted phase transitions → correct episode boundaries; timeout-abort case |
@@ -322,8 +322,8 @@ Wait for `ep_0000.h5` or 180 s timeout. Validate via `python -m mppi_dataset_rec
 
 Recorder prints rolling per-50-cycle summary:
 ```
-[recorder] cycles=50 attempted=50 a2b=25 kept=20 (success_rate=80%)
-           drops: cube_xy=3, cube_z=1, not_settled=1
+[recorder] cycles=50 attempted=50 a2b=25 kept=23 (success_rate=92%)
+           drops: aborted=1, not_done=1, too_short=0, wrong_direction=25
 ```
 Operator can abort early if success rate is anomalous.
 
@@ -331,21 +331,21 @@ Operator can abort early if success rate is anomalous.
 
 1. `colcon test --packages-select mppi_dataset_recorder` → all green.
 2. Smoke test produces a valid `ep_0000.h5`.
-3. Final manifest: `n_kept ≥ 200` and `success_rate ≥ 0.5`.
-4. Manually inspect 3 random episodes — plot `q_cmd` and `cube_pose_gt[:,2]` vs time, confirm they look reasonable.
+3. Final manifest: `n_kept ≥ 200` and per-A→B-cycle success rate ≥ 0.7.
+4. Manually inspect 3 random episodes — plot `q_cmd` per joint vs time and `goal_pose[:,:3]` vs time, confirm phase transitions look sensible (PREGRASP → … → RETREAT).
 
-## 10. Open items (resolve at implementation time)
+## 10. Resolved facts (locked into the plan)
 
-| # | Item | Resolution |
+| # | Item | Value / source |
 |---|---|---|
-| 1 | Exact LFC `Control` topic name | `ros2 topic list` while demo runs + `grep create_publisher` in `linear_feedback_controller`. |
-| 2 | Cube ground-truth pose source | Search sim wrapper in `agimus_demos_common` / `franka_ros2`. If no topic exists, add a 10-line publisher inside the existing sim init. |
-| 3 | Default `A_xy`, `B_xy` | Read from `object_manager_params.yaml`; expose as launch params. |
-| 4 | Default `shelf_top_z` | Read from `pick_place_world.yml`; expose as launch param. |
+| 1 | LFC `Control` topic name | `/storm_mppi_planner/control` (`storm_mppi_planner_node.py:234–238`) |
+| 2 | A_xy default | `[0.40, -0.30]` from `object_manager_params.yaml:7` |
+| 3 | B_xy default | `[0.40, 0.30]` from `object_manager_params.yaml:11` |
+| 4 | Phase enum values | from `pick_place_task_manager_node.py:62–72` |
 
 ## 11. Risks accepted
 
 - **Halton-knot sampling not seeded** — runs aren't bit-reproducible. Acceptable: we want diversity within fixed scene.
-- **Cube ground-truth only in sim** — fine, v1 is sim-only by scope.
+- **No cube physics** — phase-based success is the strongest signal available; we can't detect "would-be cube failures". Out of scope; flag for v2.
 - **B→A halves wall-clock efficiency** — accepted; deferred to dedicated A→B-only task.
 - **Diffuser may overfit to one fixed init** — out of scope here; flag for v2 with scene randomization.
