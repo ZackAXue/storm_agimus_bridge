@@ -20,6 +20,7 @@ PHASE_ENUM: dict[str, int] = {
     "open_gripper":  7,
     "retreat":       8,
     "done":          9,
+    "home":          10,
 }
 
 

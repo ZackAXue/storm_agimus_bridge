@@ -13,9 +13,17 @@ def feed(seg, transitions):
 def test_phase_enum_values_match_task_manager():
     # Source of truth: pick_place_task_manager_node.py — Phase enum .value strings
     expected = ["idle", "pregrasp", "grasp", "close_gripper", "lift",
-                "preplace", "place", "open_gripper", "retreat", "done"]
+                "preplace", "place", "open_gripper", "retreat", "done", "home"]
     for i, name in enumerate(expected):
         assert PHASE_ENUM[name] == i
+
+def test_home_phase_does_not_emit_events_mid_episode():
+    seg = Segmenter()
+    # Start an episode, then transition to HOME — should not finalize.
+    feed(seg, [(0.0, "idle"), (1.0, "pregrasp")])
+    events = feed(seg, [(2.0, "home")])
+    # No events emitted by HOME alone — it's just a recognized phase string.
+    assert events == []
 
 def test_first_pregrasp_starts_episode_zero():
     seg = Segmenter()
