@@ -36,3 +36,6 @@ _isaac_sim/
 # OS
 .DS_Store
 Thumbs.db
+
+# Git worktrees (created by superpowers:using-git-worktrees skill)
+.worktrees/
