@@ -2,7 +2,9 @@
 # Full-stack smoke test: launch the demo for 2 cycles, verify HDF5 output.
 # This is NOT part of `colcon test` — it requires Gazebo to be installed and
 # a CUDA-capable GPU (STORM uses PyTorch with CUDA).
-set -euo pipefail
+set -eo pipefail
+# NOTE: not using `-u` because /opt/ros/humble/setup.bash references
+# AMENT_TRACE_SETUP_FILES without a default and would trip immediately.
 
 OUT=${OUT:-/tmp/mppi_recorder_smoke}
 rm -rf "$OUT"
