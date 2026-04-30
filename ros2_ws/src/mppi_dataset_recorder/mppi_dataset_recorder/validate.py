@@ -19,8 +19,9 @@ REQUIRED_DATASETS = {
 }
 
 REQUIRED_ATTRS = [
-    "success", "direction", "n_ticks", "duration_sec",
-    "control_dt", "recorder_version", "A_xy", "B_xy", "min_ticks",
+    "success", "direction", "cycle_index", "world_yaml_sha",
+    "n_ticks", "duration_sec", "control_dt",
+    "recorder_version", "A_xy", "B_xy", "min_ticks",
 ]
 
 
@@ -63,7 +64,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"file not found: {args.path}", file=sys.stderr)
         return 2
 
-    issues = validate_file(args.path)
+    try:
+        issues = validate_file(args.path)
+    except (OSError, RuntimeError) as e:
+        print(f"INVALID: {args.path}", file=sys.stderr)
+        print(f"  - cannot open as HDF5: {e}", file=sys.stderr)
+        return 1
     if issues:
         print(f"INVALID: {args.path}", file=sys.stderr)
         for i in issues:
