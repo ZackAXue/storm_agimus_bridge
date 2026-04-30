@@ -24,6 +24,7 @@ setup(
         "console_scripts": [
             "recorder_node = mppi_dataset_recorder.recorder_node:main",
             "validate = mppi_dataset_recorder.validate:main",
+            "inspect = mppi_dataset_recorder.inspect:main",
         ],
     },
 )
