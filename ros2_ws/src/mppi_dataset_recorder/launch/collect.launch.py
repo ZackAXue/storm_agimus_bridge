@@ -15,7 +15,7 @@ from launch.actions import (
     DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction,
 )
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
@@ -43,17 +43,25 @@ def _setup(context, *args, **kwargs):
         }.items(),
     )
 
+    recorder_params_yaml = PathJoinSubstitution([
+        FindPackageShare("mppi_dataset_recorder"),
+        "config", "recorder_params.yaml",
+    ])
     recorder = Node(
         package="mppi_dataset_recorder",
         executable="recorder_node",
         name="mppi_dataset_recorder",
         output="screen",
-        parameters=[{
-            "output_dir": output_dir_str,
-            "A_xy":       [float(x) for x in A_xy_str.strip("[] ").split(",")],
-            "B_xy":       [float(x) for x in B_xy_str.strip("[] ").split(",")],
-            "min_ticks":  int(min_ticks_str),
-        }],
+        # YAML provides the base; inline dict overrides with launch-arg values.
+        parameters=[
+            recorder_params_yaml,
+            {
+                "output_dir": output_dir_str,
+                "A_xy":       [float(x) for x in A_xy_str.strip("[] ").split(",")],
+                "B_xy":       [float(x) for x in B_xy_str.strip("[] ").split(",")],
+                "min_ticks":  int(min_ticks_str),
+            },
+        ],
     )
 
     return [demo_launch, recorder]
