@@ -69,6 +69,7 @@ class Phase(str, Enum):
     PLACE = "place"
     OPEN = "open_gripper"
     RETREAT = "retreat"
+    HOME = "home"
     DONE = "done"
 
 
@@ -81,12 +82,16 @@ class TaskParams:
     pick_xyzquat: np.ndarray
     place_frame: str
     place_xyzquat: np.ndarray
+    home_frame: str
+    home_xyzquat: np.ndarray
     pregrasp_offset: np.ndarray
+    preplace_offset: np.ndarray
     lift_offset: np.ndarray
     retreat_offset: np.ndarray
     pos_tolerance: float
     rot_tolerance_rad: float
     phase_timeout_sec: float
+    cycle_mode: str
     loop_forever: bool
     auto_start: bool
     armed: bool
@@ -191,7 +196,26 @@ class PickPlaceTaskManagerNode(Node):
             ParameterDescriptor(description="Place pose as [x,y,z,qx,qy,qz,qw]."),
         )
 
+        self.declare_parameter("home_frame", "fer_link0")
+        self.declare_parameter(
+            "home_xyzquat",
+            [0.30, 0.0, 0.50, 1.0, 0.0, 0.0, 0.0],
+            ParameterDescriptor(
+                description="Home pose visited between cycles when cycle_mode='home'."
+            ),
+        )
+        self.declare_parameter(
+            "cycle_mode",
+            "swap",
+            ParameterDescriptor(
+                type=ParameterType.PARAMETER_STRING,
+                description="'swap' = pingpong pick<->place each cycle; "
+                "'home' = always pick same cube and return to home pose between cycles.",
+            ),
+        )
+
         self.declare_parameter("pregrasp_offset", [0.0, 0.0, 0.10])
+        self.declare_parameter("preplace_offset", [0.0, 0.0, 0.10])
         self.declare_parameter("lift_offset", [0.0, 0.0, 0.15])
         self.declare_parameter("retreat_offset", [0.0, 0.0, 0.10])
 
@@ -228,12 +252,16 @@ class PickPlaceTaskManagerNode(Node):
             pick_xyzquat=arr("pick_xyzquat", 7),
             place_frame=str(self.get_parameter("place_frame").value),
             place_xyzquat=arr("place_xyzquat", 7),
+            home_frame=str(self.get_parameter("home_frame").value),
+            home_xyzquat=arr("home_xyzquat", 7),
             pregrasp_offset=arr("pregrasp_offset", 3),
+            preplace_offset=arr("preplace_offset", 3),
             lift_offset=arr("lift_offset", 3),
             retreat_offset=arr("retreat_offset", 3),
             pos_tolerance=float(self.get_parameter("pos_tolerance").value),
             rot_tolerance_rad=float(self.get_parameter("rot_tolerance_rad").value),
             phase_timeout_sec=float(self.get_parameter("phase_timeout_sec").value),
+            cycle_mode=str(self.get_parameter("cycle_mode").value),
             loop_forever=b("loop_forever"),
             auto_start=b("auto_start"),
             armed=b("armed"),
@@ -336,15 +364,24 @@ class PickPlaceTaskManagerNode(Node):
         elif phase == Phase.PLACE:
             self._enter_phase(Phase.OPEN)
         elif phase == Phase.RETREAT:
+            if self._params.cycle_mode == "home":
+                self._enter_phase(Phase.HOME)
+                return
             self._completed_cycles += 1
             if self._params.loop_forever:
                 self._forward_pick_to_place = not self._forward_pick_to_place
-                if self._forward_pick_to_place:
-                    direction = "cube1->cube2"
-                else:
-                    direction = "cube2->cube1"
+                direction = "cube1->cube2" if self._forward_pick_to_place else "cube2->cube1"
                 self.get_logger().info(
                     f"Completed cycle {self._completed_cycles}. Switching direction to {direction}."
+                )
+                self._enter_phase(Phase.PREGRASP)
+            else:
+                self._enter_phase(Phase.DONE)
+        elif phase == Phase.HOME:
+            self._completed_cycles += 1
+            if self._params.loop_forever:
+                self.get_logger().info(
+                    f"Completed cycle {self._completed_cycles}. Returning to pregrasp."
                 )
                 self._enter_phase(Phase.PREGRASP)
             else:
@@ -360,11 +397,15 @@ class PickPlaceTaskManagerNode(Node):
         if phase == Phase.LIFT:
             return self._lookup_pose_in_base(pick_frame, pick_xyzquat, self._params.lift_offset)
         if phase == Phase.PREPLACE:
-            return self._lookup_pose_in_base(place_frame, place_xyzquat, self._params.pregrasp_offset)
+            return self._lookup_pose_in_base(place_frame, place_xyzquat, self._params.preplace_offset)
         if phase == Phase.PLACE:
             return self._lookup_pose_in_base(place_frame, place_xyzquat, np.zeros(3))
         if phase == Phase.RETREAT:
             return self._lookup_pose_in_base(place_frame, place_xyzquat, self._params.retreat_offset)
+        if phase == Phase.HOME:
+            return self._lookup_pose_in_base(
+                self._params.home_frame, self._params.home_xyzquat, np.zeros(3)
+            )
         return None
 
     def _active_pick_place_targets(self) -> tuple[str, np.ndarray, str, np.ndarray]:
