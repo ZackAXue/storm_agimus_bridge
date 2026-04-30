@@ -9,6 +9,7 @@ import numpy as np
 import pinocchio as pin
 import rclpy
 from geometry_msgs.msg import PoseStamped
+from std_msgs.msg import String
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -93,6 +94,7 @@ class TaskParams:
     phase_timeout_sec: float
     cycle_mode: str
     loop_forever: bool
+    n_cycles: int
     auto_start: bool
     armed: bool
     gripper_open_width: float
@@ -121,6 +123,11 @@ class PickPlaceTaskManagerNode(Node):
         self._goal_pub = self.create_publisher(
             PoseStamped,
             self._params.goal_topic,
+            qos_profile=QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+        )
+        self._phase_pub = self.create_publisher(
+            String,
+            "/pick_place/phase",
             qos_profile=QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
         )
 
@@ -223,6 +230,15 @@ class PickPlaceTaskManagerNode(Node):
         self.declare_parameter("rot_tolerance_rad", 0.6)
         self.declare_parameter("phase_timeout_sec", 60.0)
         self.declare_parameter("loop_forever", True)
+        self.declare_parameter(
+            "n_cycles",
+            -1,
+            ParameterDescriptor(
+                type=ParameterType.PARAMETER_INTEGER,
+                description="If > 0, finalize Phase.DONE after this many completed cycles "
+                            "(overrides loop_forever). Default -1 preserves loop_forever behavior.",
+            ),
+        )
 
         self.declare_parameter("gripper_open_width", 0.039)
         self.declare_parameter("gripper_open_effort", 10.0)
@@ -263,6 +279,7 @@ class PickPlaceTaskManagerNode(Node):
             phase_timeout_sec=float(self.get_parameter("phase_timeout_sec").value),
             cycle_mode=str(self.get_parameter("cycle_mode").value),
             loop_forever=b("loop_forever"),
+            n_cycles=int(self.get_parameter("n_cycles").value),
             auto_start=b("auto_start"),
             armed=b("armed"),
             gripper_open_width=float(self.get_parameter("gripper_open_width").value),
@@ -323,6 +340,7 @@ class PickPlaceTaskManagerNode(Node):
         self._phase = phase
         self._phase_start_wall = time.time()
         self.get_logger().info(f"Entering phase: {phase.value}")
+        self._phase_pub.publish(String(data=phase.value))
 
         if phase == Phase.PREGRASP:
             # Always start with open gripper.
@@ -368,7 +386,10 @@ class PickPlaceTaskManagerNode(Node):
                 self._enter_phase(Phase.HOME)
                 return
             self._completed_cycles += 1
-            if self._params.loop_forever:
+            should_continue = (
+                self._params.n_cycles > 0 and self._completed_cycles < self._params.n_cycles
+            ) or (self._params.n_cycles <= 0 and self._params.loop_forever)
+            if should_continue:
                 self._forward_pick_to_place = not self._forward_pick_to_place
                 direction = "cube1->cube2" if self._forward_pick_to_place else "cube2->cube1"
                 self.get_logger().info(
@@ -379,7 +400,10 @@ class PickPlaceTaskManagerNode(Node):
                 self._enter_phase(Phase.DONE)
         elif phase == Phase.HOME:
             self._completed_cycles += 1
-            if self._params.loop_forever:
+            should_continue = (
+                self._params.n_cycles > 0 and self._completed_cycles < self._params.n_cycles
+            ) or (self._params.n_cycles <= 0 and self._params.loop_forever)
+            if should_continue:
                 self.get_logger().info(
                     f"Completed cycle {self._completed_cycles}. Returning to pregrasp."
                 )
