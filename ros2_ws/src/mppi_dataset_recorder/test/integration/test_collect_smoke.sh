@@ -19,20 +19,45 @@ N_CYCLES=${N_CYCLES:-4}
 # at least one kept A2B episode after STORM/bridge cold-start. Override with
 # N_CYCLES=<n> if you want more headroom.
 
-# Launch in background; redirect to log
+# Launch in background; redirect to log AND stream to terminal via tail -F
 ros2 launch mppi_dataset_recorder collect.launch.py \
     n_cycles:="$N_CYCLES" with_rviz:=false output_dir:="$OUT" \
     > "$OUT/launch.log" 2>&1 &
 LAUNCH_PID=$!
-trap 'kill -INT $LAUNCH_PID 2>/dev/null || true; wait $LAUNCH_PID 2>/dev/null || true' EXIT
+tail -F "$OUT/launch.log" 2>/dev/null &
+TAIL_PID=$!
+_cleanup() {
+    kill -INT $LAUNCH_PID 2>/dev/null || true
+    kill $TAIL_PID 2>/dev/null || true
+    # Wait up to 10s for graceful shutdown, then escalate to SIGTERM
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        kill -0 $LAUNCH_PID 2>/dev/null || break
+        sleep 1
+    done
+    if kill -0 $LAUNCH_PID 2>/dev/null; then
+        echo "[smoke] launch did not exit on SIGINT; sending SIGTERM"
+        kill -TERM $LAUNCH_PID 2>/dev/null || true
+        wait $LAUNCH_PID 2>/dev/null || true
+    fi
+    # Reap any orphaned gazebo (ros2 launch sometimes leaks it)
+    pkill -f "ign gazebo" 2>/dev/null || true
+}
+trap _cleanup EXIT
 
-# Wait for at least one episode file or 240s timeout
-deadline=$(( $(date +%s) + 240 ))
+# Wait for at least one episode file or 240s timeout; heartbeat every 30s
+start=$(date +%s)
+deadline=$(( start + 240 ))
+last_heartbeat=$start
 while [ $(date +%s) -lt $deadline ]; do
     if compgen -G "$OUT/ep_*.h5" > /dev/null; then
-        echo "Found episode file:"
+        echo "[smoke] Found episode file:"
         ls -la "$OUT"/ep_*.h5
         break
+    fi
+    now=$(date +%s)
+    if [ $(( now - last_heartbeat )) -ge 30 ]; then
+        echo "[smoke] still waiting for ep_*.h5 ($((now - start))s elapsed)"
+        last_heartbeat=$now
     fi
     sleep 5
 done
