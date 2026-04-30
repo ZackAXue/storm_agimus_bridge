@@ -107,7 +107,7 @@ class RecorderNode(Node):
                                  self._on_goal, rl)
         self.create_subscription(String, "/pick_place/phase",
                                  self._on_phase, rl)
-        self.create_subscription(Control, "/storm_mppi_planner/control",
+        self.create_subscription(Control, "/control",
                                  self._on_control, be)
 
         self.get_logger().info(
@@ -220,6 +220,7 @@ class RecorderNode(Node):
 
         if fe.first_pregrasp_goal_xy is None:
             self._bump_drop("no_pregrasp_goal")
+            self.get_logger().info(f"episode {fe.index} dropped: no_pregrasp_goal")
             return
         try:
             direction = classify_direction(
@@ -227,12 +228,17 @@ class RecorderNode(Node):
             )
         except ValueError:
             self._bump_drop("ambiguous_direction")
+            self.get_logger().info(f"episode {fe.index} dropped: ambiguous_direction")
             return
 
         cls_view = _ClassifiedEpisode(fe, direction)
         verdict = classify_episode(cls_view, min_ticks=self._min_ticks)
         if verdict != "keep":
             self._bump_drop(verdict)
+            self.get_logger().info(
+                f"episode {fe.index} dropped: {verdict} "
+                f"(direction={direction}, ticks={fe.buf.n_ticks()})"
+            )
             return
 
         out = self._output_dir / f"ep_{fe.index:04d}.h5"
@@ -247,6 +253,9 @@ class RecorderNode(Node):
         )
         write_episode(out, fe.buf, attrs=attrs)
         self._n_kept += 1
+        self.get_logger().info(
+            f"episode {fe.index} kept ({direction}, {fe.buf.n_ticks()} ticks) -> {out.name}"
+        )
 
         if self._n_attempted % self._report_every == 0:
             self._log_summary()

@@ -31,7 +31,7 @@ class FakeUpstream(Node):
         self.pub_phase  = self.create_publisher(String, "/pick_place/phase", qos)
         self.pub_goal   = self.create_publisher(PoseStamped, "/goal_pose", qos)
         self.pub_js     = self.create_publisher(JointState, "/joint_states", qos)
-        self.pub_ctrl   = self.create_publisher(Control, "/storm_mppi_planner/control", qos)
+        self.pub_ctrl   = self.create_publisher(Control, "/control", qos)
 
     def emit_phase(self, p: str):
         self.pub_phase.publish(String(data=p))
