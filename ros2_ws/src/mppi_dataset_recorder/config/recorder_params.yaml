@@ -1,0 +1,7 @@
+mppi_dataset_recorder:
+  ros__parameters:
+    # output_dir is overridden by the launch file with a UTC timestamp
+    output_dir: "data/episodes/default"
+    A_xy: [0.40, -0.30]
+    B_xy: [0.40,  0.30]
+    min_ticks: 100

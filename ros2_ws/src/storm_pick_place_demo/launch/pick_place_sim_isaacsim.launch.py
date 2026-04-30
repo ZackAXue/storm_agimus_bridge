@@ -116,11 +116,17 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     task_yaml = PathJoinSubstitution(
         [FindPackageShare("storm_pick_place_demo"), "config", task_basename]
     )
+    n_cycles_param = ParameterValue(LaunchConfiguration("n_cycles"), value_type=int)
     task_node = Node(
         package="storm_pick_place_demo",
         executable="pick_place_task_manager_node",
         name="pick_place_task_manager",
-        parameters=[{"use_sim_time": True}, task_yaml, {"armed": armed_param, "auto_start": armed_param}],
+        parameters=[
+            {"use_sim_time": True},
+            task_yaml,
+            {"armed": armed_param, "auto_start": armed_param},
+            {"n_cycles": n_cycles_param},
+        ],
         output="screen",
     )
 
@@ -175,6 +181,11 @@ def generate_launch_description():
             default_value="floor",
             description="Goal selector: 'floor' (in front of shelf) or 'shelf' (middle-slab top).",
             choices=list(_TASK_TO_FILES.keys()),
+        ),
+        DeclareLaunchArgument(
+            "n_cycles",
+            default_value="-1",
+            description="If > 0, finalize Phase.DONE after this many cycles. -1 = preserve loop_forever.",
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])
