@@ -229,27 +229,4 @@ Add to `pick_place.rviz` after the existing MarkerArray displays (around line 18
 
 ## 7. Testing
 
-### 7.1 No new automated tests
-
-The unit test for `diff_warmstart.py` doesn't need updates — the new `q_nom_64` property is incidental to existing assertions. An RViz-rendering test would require a graphical context and verify nothing meaningful that the manual check doesn't already cover.
-
-### 7.2 Sim acceptance (manual, run-on-demand)
-
-```bash
-ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py \
-    task:=shelf_mustard_retreat diff:=true \
-    armed:=true with_rviz:=true gz_headless:=true
-```
-
-Acceptance criteria:
-
-- On first arm, the bridge logs `"diff warm-start sampled: episode=N, T_total=X.Xs"` (existing) and a new latched `Path` appears in RViz: a cyan curve of 64 nodes from the home-pose TCP through the shelf to the place pose.
-- The curve's start coincides (within ~1 cm) with the current TCP location reported by TF.
-- The robot's actual motion follows close to the curve. After the run completes (operator disarms), the curve stays visible.
-- `ros2 topic echo /storm_pick_place/diff_warmstart_path --once` shows 64 PoseStamped entries, all with `frame_id == "world"`.
-- Toggling `diff:=false` reproduces today's behavior: no `diff_warmstart_path` topic exists, no curve in RViz.
-- If the robot is started away from the canonical home (e.g., manually move it), the gate WARN fires and the previously latched curve remains visible (no new curve, no clear).
-
-### 7.3 Real-robot
-
-Out of scope for this spec. The rviz config is shared, so the display will work on real-robot launches once `diff_warmstart` is enabled there — that's gated on the broader real-robot diff-MPPI rollout (a separate follow-up).
+No automated tests. User validates manually by launching with `diff:=true` and checking the cyan path appears in RViz on first arm.
