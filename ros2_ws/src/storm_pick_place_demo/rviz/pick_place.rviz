@@ -183,7 +183,7 @@ Visualization Manager:
       Value: true
     - Class: rviz_default_plugins/Path
       Enabled: true
-      Name: Diff warm-start path
+      Name: Diff warm-start path (raw 64)
       Topic:
         Depth: 1
         Durability Policy: Transient Local
@@ -191,6 +191,23 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /storm_pick_place/diff_warmstart_path
+      Color: 255; 0; 255
+      Alpha: 1
+      Buffer Length: 1
+      Line Style: Lines
+      Line Width: 0.005
+      Pose Style: None
+      Value: true
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Diff warm-start path (spline)
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /storm_pick_place/diff_warmstart_path_spline
       Color: 0; 255; 255
       Alpha: 1
       Buffer Length: 1
