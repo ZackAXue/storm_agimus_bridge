@@ -73,6 +73,11 @@ source /workspace/ros2_ws/install/setup.bash
 # Simulation (Isaac Sim)
 ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true
 
+# Simulation with diffusion warm-start (shelf_mustard tasks)
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py \
+    task:=shelf_mustard_retreat diff:=true \
+    armed:=true with_rviz:=true gz_headless:=true
+
 # Real robot
 ros2 launch storm_pick_place_demo pick_place_real.launch.py enable_motion:=true with_rviz:=true
 ```
@@ -92,6 +97,7 @@ ros2 launch storm_pick_place_demo pick_place_real.launch.py enable_motion:=true 
 ## Key Configuration Files
 
 - `ros2_ws/src/storm_agimus_bridge/config/storm_mppi_planner_params.yaml` — MPPI planner config (rate, device, robot/world/task configs, LFC gains)
+- `ros2_ws/src/storm_agimus_bridge/config/storm_mppi_planner_params_diff.yaml` — sibling config with `diff_warmstart.enabled: true`; selected when launching with `diff:=true`
 - `ros2_ws/src/storm_pick_place_demo/config/` — LFC params, object manager, task manager configs
 - `storm/content/configs/` — STORM robot and world configuration YAMLs
 
