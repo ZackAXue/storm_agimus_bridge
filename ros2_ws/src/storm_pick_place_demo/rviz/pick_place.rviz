@@ -181,6 +181,23 @@ Visualization Manager:
         Reliability Policy: Reliable
         Value: /capsules_markers
       Value: true
+    - Class: rviz_default_plugins/Path
+      Enabled: true
+      Name: Diff warm-start path
+      Topic:
+        Depth: 1
+        Durability Policy: Transient Local
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /storm_pick_place/diff_warmstart_path
+      Color: 0; 255; 255
+      Alpha: 1
+      Buffer Length: 1
+      Line Style: Lines
+      Line Width: 0.005
+      Pose Style: None
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48
