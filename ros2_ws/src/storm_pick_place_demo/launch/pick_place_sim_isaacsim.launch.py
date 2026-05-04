@@ -27,7 +27,17 @@ _TASK_TO_FILES: dict[str, tuple[str, str, str]] = {
     "shelf": (
         "object_manager_params_shelf.yaml",
         "pick_place_task_manager_params_shelf.yaml",
-        "pick_place_world_shelf_close.yml",
+        "pick_place_world_shelf.yml",
+    ),
+    "shelf_mustard_retreat": (
+        "object_manager_params_shelf_mustard.yaml",
+        "pick_place_task_manager_params_shelf_mustard_retreat.yaml",
+        "pick_place_world_shelf.yml",
+    ),
+    "shelf_mustard_direct": (
+        "object_manager_params_shelf_mustard.yaml",
+        "pick_place_task_manager_params_shelf_mustard_direct.yaml",
+        "pick_place_world_shelf.yml",
     ),
 }
 
@@ -101,8 +111,13 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         output="screen",
     )
 
+    diff_str = context.perform_substitution(LaunchConfiguration("diff"))
+    bridge_yaml_basename = (
+        "storm_mppi_planner_params_diff.yaml" if diff_str == "true"
+        else "storm_mppi_planner_params.yaml"
+    )
     storm_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_agimus_bridge"), "config", "storm_mppi_planner_params.yaml"]
+        [FindPackageShare("storm_agimus_bridge"), "config", bridge_yaml_basename]
     )
     storm_planner_node = Node(
         package="storm_agimus_bridge",
@@ -142,12 +157,17 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     # Ensure STORM is importable from ROS nodes and from STORM's spawned MPPI optimization process.
+    # Always also include pb_diff paths so `import diffuser` works when diff_warmstart=true.
     storm_root = str(Path("/workspace/storm"))
+    pb_diff_paths = "/workspace/pb_diff:/workspace/pb_diff/pb_diff_envs"
     set_storm_env = [
         SetEnvironmentVariable("STORM_ROOT", storm_root),
         SetEnvironmentVariable(
             "PYTHONPATH",
-            [TextSubstitution(text=storm_root), TextSubstitution(text=":"), EnvironmentVariable("PYTHONPATH")],
+            [
+                TextSubstitution(text=storm_root + ":" + pb_diff_paths + ":"),
+                EnvironmentVariable("PYTHONPATH"),
+            ],
         ),
     ]
 
@@ -186,6 +206,12 @@ def generate_launch_description():
             "n_cycles",
             default_value="-1",
             description="If > 0, finalize Phase.DONE after this many cycles. -1 = preserve loop_forever.",
+        ),
+        DeclareLaunchArgument(
+            "diff",
+            default_value="false",
+            description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
+            choices=["true", "false"],
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])
