@@ -41,7 +41,7 @@ Default behavior (no launch flag) is unchanged: shelf_mustard runs vanilla MPPI,
 | `ros2_ws/src/storm_agimus_bridge/storm_agimus_bridge/diff_warmstart.py` | **Create** | New module: dataset loader, diffusion model loader, spline builder, warm-start computation. ~250 LOC. Keeps the diffusion machinery isolated from the existing 853-LOC planner node. |
 | `ros2_ws/src/storm_agimus_bridge/storm_agimus_bridge/storm_mppi_planner_node.py` | **Modify** | Declare `diff_warmstart.*` ROS params. On first armed+goal tick of an episode, call `DiffWarmstart.try_arm(...)` (skips on sanity-gate failure). In `_tick`, call `dw.compute_a_nom(t_now)` and write into `self._storm_task.controller.mean_action` before `get_command`. ~40 LOC delta. |
 | `ros2_ws/src/storm_agimus_bridge/config/storm_mppi_planner_params_diff.yaml` | **Create** | Sibling of `storm_mppi_planner_params.yaml` with `diff_warmstart.enabled: true` and the diffusion paths/knobs. Floor and existing shelf_mustard variants don't load this. |
-| `ros2_ws/src/storm_pick_place_demo/launch/pick_place_sim_isaacsim.launch.py` | **Modify** | New launch arg `diff:=false` (default) gating which bridge config gets loaded. Only effective when `task:=shelf_mustard`; passing `diff:=true` with any other task raises a launch-time error. ~20 LOC delta. |
+| `ros2_ws/src/storm_pick_place_demo/launch/pick_place_sim_isaacsim.launch.py` | **Modify** | New launch arg `diff:=false` (default) gating which bridge config gets loaded. Works with any `task:=` value (the existing `shelf_mustard_retreat` and `shelf_mustard_direct` variants are the intended targets). ~10 LOC delta. |
 | `ros2_ws/src/storm_agimus_bridge/setup.py` | **Modify** | Add `diff_warmstart.py` to `package_data`/install scope (one-line change if `find_packages` already covers it). |
 | `ros2_ws/src/storm_agimus_bridge/test/test_diff_warmstart_offline.py` | **Create** | Offline pytest: load dataset, build `DiffWarmstart`, sample one episode (CPU is fine; ~30 s with 100 denoising steps), assert spline shapes, monotone `t_k`, finite `a_nom`. No ROS dependency. |
 
@@ -95,7 +95,7 @@ Per the precedent in the [shelf-place spec](2026-04-27-shelf-place-task-design.m
 DeclareLaunchArgument("diff", default_value="false", choices=["true", "false"])
 ```
 
-In `launch_setup`, when `task=='shelf_mustard'` and `diff=='true'`, swap the bridge's params file from `storm_mppi_planner_params.yaml` → `storm_mppi_planner_params_diff.yaml`. Any other combination keeps today's behavior. Asserting the combination at parse time gives a clear error rather than a silent failure.
+In `launch_setup`, when `diff=='true'`, swap the bridge's params file from `storm_mppi_planner_params.yaml` → `storm_mppi_planner_params_diff.yaml`. Otherwise keeps today's behavior. The flag is task-agnostic (no per-task assertion); users wanting diff-MPPI on the floor task can pass `task:=floor diff:=true` and observe the result, but the diffusion was trained on shelf_mustard demos so floor-task results are not expected to be useful.
 
 ## 5. Data flow
 
