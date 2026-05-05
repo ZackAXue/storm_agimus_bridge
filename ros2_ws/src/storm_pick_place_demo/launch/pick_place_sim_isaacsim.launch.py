@@ -119,11 +119,18 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     storm_yaml = PathJoinSubstitution(
         [FindPackageShare("storm_agimus_bridge"), "config", bridge_yaml_basename]
     )
+    viz_rollouts_str = context.perform_substitution(LaunchConfiguration("viz_rollouts"))
+    viz_rollouts_param = {"viz_rollouts.enabled": viz_rollouts_str == "true"}
     storm_planner_node = Node(
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
         name="storm_mppi_planner",
-        parameters=[{"use_sim_time": True}, storm_yaml, {"armed": armed_param, "storm_world": world_basename}],
+        parameters=[
+            {"use_sim_time": True},
+            storm_yaml,
+            {"armed": armed_param, "storm_world": world_basename},
+            viz_rollouts_param,
+        ],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
     )
@@ -211,6 +218,12 @@ def generate_launch_description():
             "diff",
             default_value="false",
             description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
+            choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "viz_rollouts",
+            default_value="false",
+            description="Publish top-K MPPI rollouts as RViz line strips (debugging; ~10 Hz).",
             choices=["true", "false"],
         ),
     ]
