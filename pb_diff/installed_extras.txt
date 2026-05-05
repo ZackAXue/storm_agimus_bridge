@@ -1,0 +1,16 @@
+# Lines below are pip installs we ADDED on top of cosmik_freeze_before.txt.
+# Every line is exactly: pip install --no-deps PKG==VERSION
+# To roll back fully: read this file, run `pip uninstall -y PKG` for each PKG.
+
+pip install --no-deps typed-argument-parser==1.12.0
+pip install --no-deps docstring-parser==0.18.0
+pip install --no-deps gitpython==3.1.49
+pip install --no-deps gitdb==4.0.12
+pip install --no-deps smmap==5.0.3
+pip install --no-deps colorama==0.4.6
+pip install --no-deps termcolor==3.3.0
+pip install --no-deps pandas==2.3.3
+pip install --no-deps gym==0.26.2
+pip install --no-deps gym-notices==0.1.0
+# cloudpickle==3.1.2 was already installed in cosmik baseline — no-op, NOT in rollback list
+pip install --no-deps pybullet==3.2.7

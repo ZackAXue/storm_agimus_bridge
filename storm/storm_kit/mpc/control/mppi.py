@@ -154,7 +154,7 @@ class MPPI(OLGaussianMPC):
         self.best_idx = best_idx
         self.best_traj = torch.index_select(actions, 0, best_idx).squeeze(0)
 
-        top_values, top_idx = torch.topk(self.total_costs, 10)
+        top_values, top_idx = torch.topk(self.total_costs, 10, largest=False)
         #print(ee_pos_seq.shape, top_idx)
         self.top_values = top_values
         self.top_idx = top_idx

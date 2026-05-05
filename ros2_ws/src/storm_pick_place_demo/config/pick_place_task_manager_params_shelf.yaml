@@ -8,15 +8,23 @@ pick_place_task_manager:
     pick_xyzquat: [0.30, -0.30, 0.20, 1.0, 0.0, 0.0, 0.0]
 
     place_frame: fer_link0
-    place_xyzquat: [0.50, 0.20, 0.52, 0.0, 0.7071068, 0.0, 0.7071068]
+    place_xyzquat: [0.62, 0.10, 0.60, 0.7071068, 0.0, 0.7071068, 0.0]
 
-    pregrasp_offset: [-0.10, 0.0, 0.0]
-    lift_offset: [0.0, 0.0, 0.15]
+    home_frame: fer_link0
+    home_xyzquat: [0.30, 0.0, 0.50, 1.0, 0.0, 0.0, 0.0]
+
+    pregrasp_offset: [0.0, 0.0, 0.10]
+    preplace_offset: [-0.10, 0.0, 0.0]
+    postgrasp_retreat_offset: [0.0, 0.0, 0.15]
     retreat_offset: [-0.10, 0.0, 0.0]
 
     pos_tolerance: 0.02
     rot_tolerance_rad: 0.6
-    phase_timeout_sec: 60.0
+    phase_timeout_sec: 120.0
+    cycle_mode: reset
+    reset_service: /world/empty/control
+    reset_settle_sec: 5.0
+    restart_rviz_on_reset: true
     loop_forever: true
 
     gripper_open_width: 0.039

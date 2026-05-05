@@ -8,7 +8,7 @@ object_manager:
     pick_dims: [0.04, 0.04, 0.04]
 
     place_frame: fer_link0
-    place_xyzquat: [0.50, 0.20, 0.52, 0.0, 0.0, 0.0, 1.0]
+    place_xyzquat: [0.62, 0.10, 0.60, 0.0, 0.0, 0.0, 1.0]
     place_dims: [0.06, 0.06, 0.02]
 
     barrier_enabled: false

@@ -65,7 +65,7 @@ class Phase(str, Enum):
     PREGRASP = "pregrasp"
     GRASP = "grasp"
     CLOSE = "close_gripper"
-    LIFT = "lift"
+    POSTGRASP_RETREAT = "postgrasp_retreat"
     PREPLACE = "preplace"
     PLACE = "place"
     OPEN = "open_gripper"
@@ -87,7 +87,7 @@ class TaskParams:
     home_xyzquat: np.ndarray
     pregrasp_offset: np.ndarray
     preplace_offset: np.ndarray
-    lift_offset: np.ndarray
+    postgrasp_retreat_offset: np.ndarray
     retreat_offset: np.ndarray
     pos_tolerance: float
     rot_tolerance_rad: float
@@ -101,6 +101,7 @@ class TaskParams:
     gripper_open_effort: float
     gripper_close_width: float
     gripper_close_effort: float
+    phase_sequence: list
 
 
 class PickPlaceTaskManagerNode(Node):
@@ -136,6 +137,15 @@ class PickPlaceTaskManagerNode(Node):
         self._current_goal_M: Optional[pin.SE3] = None
         self._forward_pick_to_place: bool = True
         self._completed_cycles: int = 0
+
+        # Build phase->next map from the configured phase_sequence.
+        seq = self._params.phase_sequence
+        self._phase_next: dict = {}
+        for i, p in enumerate(seq):
+            self._phase_next[p] = seq[i + 1] if i + 1 < len(seq) else None
+        self.get_logger().info(
+            "phase_sequence: " + " -> ".join(p.value for p in seq)
+        )
 
         self._loop_timer = self.create_timer(0.05, self._tick)
         self.get_logger().info(
@@ -223,7 +233,7 @@ class PickPlaceTaskManagerNode(Node):
 
         self.declare_parameter("pregrasp_offset", [0.0, 0.0, 0.10])
         self.declare_parameter("preplace_offset", [0.0, 0.0, 0.10])
-        self.declare_parameter("lift_offset", [0.0, 0.0, 0.15])
+        self.declare_parameter("postgrasp_retreat_offset", [0.0, 0.0, 0.15])
         self.declare_parameter("retreat_offset", [0.0, 0.0, 0.10])
 
         self.declare_parameter("pos_tolerance", 0.02)
@@ -244,6 +254,27 @@ class PickPlaceTaskManagerNode(Node):
         self.declare_parameter("gripper_open_effort", 10.0)
         self.declare_parameter("gripper_close_width", 0.01)
         self.declare_parameter("gripper_close_effort", 30.0)
+
+        # Ordered list of phase names that defines the per-cycle FSM. The cycle
+        # starts at the first entry and restarts there after the last entry
+        # completes. Valid names: pregrasp, grasp, close_gripper, postgrasp_retreat, preplace,
+        # place, open_gripper, retreat, home.
+        self.declare_parameter(
+            "phase_sequence",
+            [
+                "pregrasp",
+                "grasp",
+                "close_gripper",
+                "postgrasp_retreat",
+                "preplace",
+                "place",
+                "open_gripper",
+                "retreat",
+            ],
+            ParameterDescriptor(
+                description="Ordered phase names for the per-cycle FSM.",
+            ),
+        )
 
     def _get_params(self) -> TaskParams:
         def b(name: str) -> bool:
@@ -272,7 +303,7 @@ class PickPlaceTaskManagerNode(Node):
             home_xyzquat=arr("home_xyzquat", 7),
             pregrasp_offset=arr("pregrasp_offset", 3),
             preplace_offset=arr("preplace_offset", 3),
-            lift_offset=arr("lift_offset", 3),
+            postgrasp_retreat_offset=arr("postgrasp_retreat_offset", 3),
             retreat_offset=arr("retreat_offset", 3),
             pos_tolerance=float(self.get_parameter("pos_tolerance").value),
             rot_tolerance_rad=float(self.get_parameter("rot_tolerance_rad").value),
@@ -286,7 +317,23 @@ class PickPlaceTaskManagerNode(Node):
             gripper_open_effort=float(self.get_parameter("gripper_open_effort").value),
             gripper_close_width=float(self.get_parameter("gripper_close_width").value),
             gripper_close_effort=float(self.get_parameter("gripper_close_effort").value),
+            phase_sequence=self._parse_phase_sequence(),
         )
+
+    def _parse_phase_sequence(self) -> list:
+        raw = self.get_parameter("phase_sequence").value
+        if not raw:
+            raise ValueError("phase_sequence must not be empty")
+        phases = []
+        for s in raw:
+            try:
+                phases.append(Phase(s))
+            except ValueError as exc:
+                valid = ", ".join(p.value for p in Phase if p not in (Phase.IDLE, Phase.DONE))
+                raise ValueError(
+                    f"Invalid phase name '{s}' in phase_sequence. Valid names: {valid}"
+                ) from exc
+        return phases
 
     def _tick(self) -> None:
         # Refresh params that users may toggle at runtime.
@@ -296,7 +343,7 @@ class PickPlaceTaskManagerNode(Node):
 
         if self._phase == Phase.IDLE:
             if self._params.auto_start:
-                self._enter_phase(Phase.PREGRASP)
+                self._enter_phase(self._params.phase_sequence[0])
             return
 
         if self._phase in (Phase.DONE,):
@@ -313,8 +360,7 @@ class PickPlaceTaskManagerNode(Node):
         if self._phase in (Phase.CLOSE, Phase.OPEN):
             # Wait a short time for gripper action to take effect.
             if (time.time() - self._phase_start_wall) > 1.0:
-                next_phase = Phase.LIFT if self._phase == Phase.CLOSE else Phase.RETREAT
-                self._enter_phase(next_phase)
+                self._advance_from(self._phase)
             return
 
         # Publish current phase goal.
@@ -371,45 +417,43 @@ class PickPlaceTaskManagerNode(Node):
                 )
 
     def _advance_from(self, phase: Phase) -> None:
-        if phase == Phase.PREGRASP:
-            self._enter_phase(Phase.GRASP)
-        elif phase == Phase.GRASP:
-            self._enter_phase(Phase.CLOSE)
-        elif phase == Phase.LIFT:
-            self._enter_phase(Phase.PREPLACE)
-        elif phase == Phase.PREPLACE:
-            self._enter_phase(Phase.PLACE)
-        elif phase == Phase.PLACE:
-            self._enter_phase(Phase.OPEN)
-        elif phase == Phase.RETREAT:
-            if self._params.cycle_mode == "home":
-                self._enter_phase(Phase.HOME)
-                return
-            self._completed_cycles += 1
-            should_continue = (
-                self._params.n_cycles > 0 and self._completed_cycles < self._params.n_cycles
-            ) or (self._params.n_cycles <= 0 and self._params.loop_forever)
-            if should_continue:
-                self._forward_pick_to_place = not self._forward_pick_to_place
-                direction = "cube1->cube2" if self._forward_pick_to_place else "cube2->cube1"
-                self.get_logger().info(
-                    f"Completed cycle {self._completed_cycles}. Switching direction to {direction}."
-                )
-                self._enter_phase(Phase.PREGRASP)
-            else:
-                self._enter_phase(Phase.DONE)
-        elif phase == Phase.HOME:
-            self._completed_cycles += 1
-            should_continue = (
-                self._params.n_cycles > 0 and self._completed_cycles < self._params.n_cycles
-            ) or (self._params.n_cycles <= 0 and self._params.loop_forever)
-            if should_continue:
-                self.get_logger().info(
-                    f"Completed cycle {self._completed_cycles}. Returning to pregrasp."
-                )
-                self._enter_phase(Phase.PREGRASP)
-            else:
-                self._enter_phase(Phase.DONE)
+        # Auto-inserted post-cycle HOME (when cycle_mode='home' but HOME wasn't
+        # part of phase_sequence): treat its completion as cycle end.
+        if phase == Phase.HOME and Phase.HOME not in self._params.phase_sequence:
+            self._handle_cycle_end(via_home=True)
+            return
+
+        next_phase = self._phase_next.get(phase)
+        if next_phase is not None:
+            self._enter_phase(next_phase)
+            return
+
+        # End of phase_sequence reached.
+        if self._params.cycle_mode == "home" and Phase.HOME not in self._params.phase_sequence:
+            self._enter_phase(Phase.HOME)
+            return
+        self._handle_cycle_end(via_home=False)
+
+    def _handle_cycle_end(self, via_home: bool) -> None:
+        self._completed_cycles += 1
+        should_continue = (
+            self._params.n_cycles > 0 and self._completed_cycles < self._params.n_cycles
+        ) or (self._params.n_cycles <= 0 and self._params.loop_forever)
+        if not should_continue:
+            self._enter_phase(Phase.DONE)
+            return
+
+        if self._params.cycle_mode != "home":
+            self._forward_pick_to_place = not self._forward_pick_to_place
+            direction = "cube1->cube2" if self._forward_pick_to_place else "cube2->cube1"
+            self.get_logger().info(
+                f"Completed cycle {self._completed_cycles}. Switching direction to {direction}."
+            )
+        else:
+            self.get_logger().info(
+                f"Completed cycle {self._completed_cycles}. Restarting phase_sequence."
+            )
+        self._enter_phase(self._params.phase_sequence[0])
 
     def _compute_phase_goal(self, phase: Phase) -> Optional[pin.SE3]:
         pick_frame, pick_xyzquat, place_frame, place_xyzquat = self._active_pick_place_targets()
@@ -418,8 +462,8 @@ class PickPlaceTaskManagerNode(Node):
             return self._lookup_pose_in_base(pick_frame, pick_xyzquat, self._params.pregrasp_offset)
         if phase == Phase.GRASP:
             return self._lookup_pose_in_base(pick_frame, pick_xyzquat, np.zeros(3))
-        if phase == Phase.LIFT:
-            return self._lookup_pose_in_base(pick_frame, pick_xyzquat, self._params.lift_offset)
+        if phase == Phase.POSTGRASP_RETREAT:
+            return self._lookup_pose_in_base(pick_frame, pick_xyzquat, self._params.postgrasp_retreat_offset)
         if phase == Phase.PREPLACE:
             return self._lookup_pose_in_base(place_frame, place_xyzquat, self._params.preplace_offset)
         if phase == Phase.PLACE:

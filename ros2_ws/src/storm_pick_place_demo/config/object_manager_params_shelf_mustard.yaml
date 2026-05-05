@@ -1,0 +1,19 @@
+object_manager:
+  ros__parameters:
+    base_frame: fer_link0
+    objects_markers_topic: /storm_pick_place/objects_markers
+
+    # Mustard bottle on the shelf middle (2nd) layer.
+    pick_frame: fer_link0
+    pick_xyzquat: [0.7218, -0.1711, 0.6610, 0.0, 0.0, 0.0, 1.0]
+    pick_dims: [0.096, 0.055, 0.195]
+
+    # Place target on the shelf upper (3rd) layer, directly above pick.
+    place_frame: fer_link0
+    place_xyzquat: [0.5400, -0.1711, 0.93, 0.0, 0.0, 0.0, 1.0]
+    place_dims: [0.096, 0.055, 0.02]
+
+    barrier_enabled: false
+    barrier_height: 2.0
+
+    publish_rate_hz: 10.0

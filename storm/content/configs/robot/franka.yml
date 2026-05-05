@@ -142,3 +142,19 @@ collision_spheres:
           "radius": 0.024
         - "center": [0.0, 0.075, 0.05]
           "radius": 0.024
+        # Finger approximation (panda_leftfinger + panda_rightfinger). Modeled as
+        # static spheres in panda_hand frame at the max-open finger spread, so
+        # collision avoidance is conservative regardless of gripper state.
+        # Fingers extend from z~0.058 (joint origin) to z~0.108 (fingertip).
+        - "center": [0.0, -0.04, 0.07]
+          "radius": 0.020
+        - "center": [0.0,  0.04, 0.07]
+          "radius": 0.020
+        - "center": [0.0, -0.04, 0.09]
+          "radius": 0.018
+        - "center": [0.0,  0.04, 0.09]
+          "radius": 0.018
+        - "center": [0.0, -0.04, 0.105]
+          "radius": 0.018
+        - "center": [0.0,  0.04, 0.105]
+          "radius": 0.018

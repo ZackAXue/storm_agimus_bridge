@@ -1,0 +1,45 @@
+pick_place_task_manager:
+  ros__parameters:
+    goal_topic: /goal_pose
+    base_frame: fer_link0
+    ee_frame: fer_hand_tcp
+
+    # Horizontal pick at the upper part of the bottle (~3cm below the bottle top).
+    # Bottle vertical extent: 0.5635..0.7585 (center 0.661). TCP z = 0.73.
+    pick_frame: fer_link0
+    pick_xyzquat: [0.7218, -0.1711, 0.73, 0.7071068, 0.0, 0.7071068, 0.0]
+
+    # Horizontal place on the upper shelf layer.
+    # TCP z = upper_slab_top (0.8946) + grip_above_bottom (0.166) + ~10mm clearance.
+    place_frame: fer_link0
+    place_xyzquat: [0.5400, -0.1711, 0.93, 0.7071068, 0.0, 0.7071068, 0.0]
+
+    home_frame: fer_link0
+    home_xyzquat: [0.30, 0.0, 0.50, 1.0, 0.0, 0.0, 0.0]
+
+    # After grasp, lift backs the bottle clear of the back columns at x=0.488,
+    # then we re-enter the shelf at the upper layer.
+    pregrasp_offset: [-0.10, 0.0, 0.0]
+    preplace_offset: [0.0, 0.0, 0.0]
+    # Pure -x back-out, no y motion. Lands at (0.4218, -0.1711, 0.73).
+    postgrasp_retreat_offset: [-0.30, 0.0, 0.0]
+    retreat_offset: [-0.20, 0.0, 0.0]
+
+    pos_tolerance: 0.02
+    rot_tolerance_rad: 0.6
+    phase_timeout_sec: 120.0
+    cycle_mode: swap
+    loop_forever: false
+
+    gripper_open_width: 0.07
+    gripper_open_effort: 10.0
+    gripper_close_width: 0.01
+    gripper_close_effort: 30.0
+
+    phase_sequence:
+      - grasp
+      - close_gripper
+      - postgrasp_retreat
+      - place
+      - open_gripper
+      - retreat

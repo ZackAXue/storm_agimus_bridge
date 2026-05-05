@@ -75,27 +75,83 @@ source /workspace/ros2_ws/install/setup.bash
 
 ## Run Pick-and-Place Demo (Simulation)
 
+Floor task (default):
+
 ```bash
-ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py \
-  armed:=true with_rviz:=true gz_headless:=true
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true
 ```
+
+Shelf task (place onto the middle slab of the EKENABBEN shelf):
+
+```bash
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf
+```
+
+Mustard-on-shelf tasks — pick the YCB mustard bottle from the middle layer with a horizontal grasp and place it on the upper layer. Two variants, sharing the same world (`pick_place_world_shelf.yml`) and `object_manager_params_shelf_mustard.yaml`:
+
+```bash
+# Variant A — explicit post-grasp retreat. After grasp, the EE backs out of the
+# shelf in -x, slides toward the shelf y-center, then approaches the upper layer.
+# Phases: grasp -> close_gripper -> postgrasp_retreat -> place -> open_gripper -> retreat
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_retreat
+
+# Variant B — no intermediate waypoints. MPPI plans the full grasp -> place
+# trajectory in one segment.
+# Phases: grasp -> close_gripper -> place -> open_gripper -> retreat
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_direct
+```
+
+Both variants run a single cycle (`loop_forever: false`) and use the YAML-driven `phase_sequence` parameter (see `pick_place_task_manager_params_shelf_mustard_*.yaml`). The phase order can be edited in those files without touching code.
+
+### Cycle behavior
+
+The task manager supports three cycle modes (`cycle_mode` parameter):
+
+- `swap` — pingpong: pick A → place B → pick B → place A → … (floor task default).
+- `home` — pick → place → MPPI-driven move to a home pose → repeat, never swapping pick/place targets.
+- `reset` — pick → place → call sim reset service → repeat. Intended for dataset collection: every trial starts from an identical initial state (joints + cube). Sim-only. **Shelf task default.**
+
+For `cycle_mode: home`, the home pose is configured via `home_xyzquat: [x, y, z, qx, qy, qz, qw]` in `home_frame`. A safe default is `(0.30, 0.0, 0.50)` top-down — forward of the base, centered, 0.50 m up.
+
+For `cycle_mode: reset`, the task manager calls the gz-sim `WorldControl` service via `ign service` (in a background thread) with `reset.all = true`, immediately after the OPEN phase (RETREAT is skipped). Optionally, RViz is also killed and relaunched so its TF buffer / marker cache aren't left in a stale state by the sim-time rollback that `reset.all` causes.
+
+```yaml
+reset_service: /world/empty/control     # gz-sim world control service path
+reset_settle_sec: 5.0                   # wall-clock wait after reset before next pregrasp
+restart_rviz_on_reset: true             # pkill rviz2 and relaunch it during reset (sim only)
+rviz_config_path: ""                    # optional override; empty => storm_pick_place_demo/rviz/pick_place.rviz
+```
+
+Notes:
+- The world name is part of the service path. If you change the gz world (currently `empty` from `franka_description/worlds/empty.sdf`), update `reset_service`.
+- `reset.all` rolls sim time back to 0, which is why we relaunch RViz — its sim-time-stamped buffers would otherwise be future-dated until sim time catches up.
+- The relaunched RViz is a detached process not managed by `ros2 launch`. If you Ctrl+C the launch and an `rviz2` lingers, `pkill -x rviz2`.
+- The mechanism uses the `ign` CLI directly because `ros_gz_bridge` in Humble can only bridge topics, not services.
+
+Tweak in `ros2_ws/src/storm_pick_place_demo/config/pick_place_task_manager_params_shelf.yaml`.
 
 ## Run Pick-and-Place Demo (Real Robot)
 
-Safety gate is controlled by `enable_motion` (default is `false`).
+Safety gate is controlled by `enable_motion` (default is `false`). `task:=` selects the same scenario set as the sim launch (`floor`, `shelf`, `shelf_mustard_retreat`, `shelf_mustard_direct`); default is `floor`.
 
 ```bash
-# Dry run (no motion)
+# Dry run (no motion) — floor task
 ros2 launch storm_pick_place_demo pick_place_real.launch.py \
   robot_ip:=172.16.0.2 arm_id:=fer enable_motion:=false with_rviz:=true
 
-# Enable motion
+# Enable motion — floor task
 ros2 launch storm_pick_place_demo pick_place_real.launch.py \
   robot_ip:=172.16.0.2 arm_id:=fer enable_motion:=true with_rviz:=true
 
 # Enable motion (Disable Gripper)
 ros2 launch storm_pick_place_demo pick_place_real.launch.py \
   robot_ip:=172.16.0.2 arm_id:=fer enable_motion:=true with_rviz:=true load_gripper:=false
+
+# Mustard-on-shelf, real robot (dry run first; the shelf must be physically
+# placed to match pick_place_world_shelf.yml within ~1 cm).
+ros2 launch storm_pick_place_demo pick_place_real.launch.py \
+  robot_ip:=172.16.0.2 arm_id:=fer enable_motion:=false with_rviz:=true \
+  task:=shelf_mustard_retreat
 ```
 
 ## Run Reach-Back Demo (Real Robot)

@@ -237,6 +237,10 @@ class Controller(ABC):
             self._shift(shift_steps)
         else:
             self.reset_distribution()
+        mean_action_override = getattr(self, "_mean_action_override", None)
+        if mean_action_override is not None:
+            self.mean_action = mean_action_override
+            self._mean_action_override = None
             
 
         with torch.cuda.amp.autocast(enabled=True):
@@ -296,7 +300,6 @@ class Controller(ABC):
     # def seed(self, seed=None):
     #     self.np_random, seed = seeding.np_random(seed)
     #     return seed
-
 
 
 

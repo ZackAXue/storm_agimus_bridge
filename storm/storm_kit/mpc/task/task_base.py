@@ -38,6 +38,7 @@ class BaseTask():
         self.control_process = ControlProcess(self.controller)
         self.n_dofs = self.controller.rollout_fn.dynamics_model.n_dofs
         self.zero_acc = np.zeros(self.n_dofs)
+        self.last_command_buffer = None
         
     def get_rollout_fn(self, **kwargs):
         raise NotImplementedError
@@ -51,7 +52,7 @@ class BaseTask():
         return True
 
 
-    def get_command(self, t_step, curr_state, control_dt, WAIT=False):
+    def get_command(self, t_step, curr_state, control_dt, WAIT=False, mean_action_override=None):
 
         # predict forward from previous action and previous state:
         #self.state_filter.predict_internal_state(self.prev_qdd_des)
@@ -62,13 +63,51 @@ class BaseTask():
         state_tensor = self._state_to_tensor(filt_state)
 
         if(WAIT):
-            next_command, val, info, best_action = self.control_process.get_command_debug(t_step, state_tensor.numpy(), control_dt=control_dt)
+            next_command, val, info, best_action = self.control_process.get_command_debug(
+                t_step,
+                state_tensor.numpy(),
+                control_dt=control_dt,
+                mean_action_override=mean_action_override,
+            )
         else:
-            next_command, val, info, best_action = self.control_process.get_command(t_step, state_tensor.numpy(), control_dt=control_dt)
+            next_command, val, info, best_action = self.control_process.get_command(
+                t_step,
+                state_tensor.numpy(),
+                control_dt=control_dt,
+                mean_action_override=mean_action_override,
+            )
+        self.last_command_buffer = best_action
 
         qdd_des = next_command
+        if mean_action_override is not None:
+            if self.prev_qdd_des is not None:
+                qdd_des = 0.25 * qdd_des + 0.75 * self.prev_qdd_des
+                qdd_des = np.clip(
+                    qdd_des,
+                    self.prev_qdd_des - 0.06,
+                    self.prev_qdd_des + 0.06,
+                )
+            if self.command_filter.cmd_joint_state is None:
+                self.command_filter.filter_joint_state(curr_state)
+            cmd_des = self.command_filter.integrate_acc(qdd_des)
+            # Keep the commanded state close enough for torque tracking, but do
+            # not collapse it onto the measured state every tick. LFC needs a
+            # finite position/velocity lead to follow the MPPI horizon.
+            q_meas = curr_state['position']
+            dq_meas = curr_state['velocity']
+            cmd_des['position'] = np.clip(
+                cmd_des['position'],
+                q_meas - 0.05,
+                q_meas + 0.05,
+            )
+            cmd_des['velocity'] = np.clip(
+                cmd_des['velocity'],
+                dq_meas - 0.25,
+                dq_meas + 0.25,
+            )
+        else:
+            cmd_des = self.state_filter.integrate_acc(qdd_des)
         self.prev_qdd_des = qdd_des
-        cmd_des = self.state_filter.integrate_acc(qdd_des)
 
         return cmd_des
 

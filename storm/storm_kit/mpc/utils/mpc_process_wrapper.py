@@ -102,7 +102,9 @@ class ControlProcess(object):
             curr_state = self.controller.rollout_fn.dynamics_model.get_next_state(curr_state, command, self.mpc_dt)
     
         return curr_state
-    def get_command_debug(self, t_step, curr_state, debug=False, control_dt=0.01):
+    def get_command_debug(
+        self, t_step, curr_state, debug=False, control_dt=0.01, mean_action_override=None
+    ):
         """ This function runs the controller in the same process and waits for optimization to  complete before return of a new command
         Args:
         t_step: current timestep
@@ -118,6 +120,11 @@ class ControlProcess(object):
         
         state_tensor = torch.as_tensor(current_state,**self.controller.tensor_args).unsqueeze(0)
 
+
+        if mean_action_override is not None:
+            self.controller._mean_action_override = torch.as_tensor(
+                mean_action_override, **self.controller.tensor_args
+            )
 
         mpc_time = time.time()
         command = list(self.controller.optimize(state_tensor, shift_steps=shift_steps))
@@ -140,7 +147,9 @@ class ControlProcess(object):
         act = self.controller.rollout_fn.dynamics_model.integrate_action_step(command_buffer[0], self.control_dt)
         return act, command_tstep_buffer, self.command[1], command_buffer
 
-    def get_command(self, t_step, curr_state, debug=False, control_dt=0.01):
+    def get_command(
+        self, t_step, curr_state, debug=False, control_dt=0.01, mean_action_override=None
+    ):
         if(self.opt_queue.empty()):# and self.command is None):
             # integrate current state to mpc_dt:
             #
@@ -155,7 +164,19 @@ class ControlProcess(object):
             if(shift_steps < 0):
                 shift_steps = 0
             
-            opt_data = {'state': curr_state, 't_step':t_step + self.mpc_dt, 'done':self.done, 'params':self.params, 'shift_steps':shift_steps, 'pred_mpc_dt':self.mpc_dt}
+            mean_action = None
+            if mean_action_override is not None:
+                mean_action = torch.as_tensor(mean_action_override).detach().cpu()
+
+            opt_data = {
+                'state': curr_state,
+                't_step': t_step + self.mpc_dt,
+                'done': self.done,
+                'params': self.params,
+                'shift_steps': shift_steps,
+                'pred_mpc_dt': self.mpc_dt,
+                'mean_action_override': mean_action,
+            }
             
             self.start_time = time.time()
             self.mpc_dt = t_step - self.prev_mpc_tstep
@@ -208,7 +229,13 @@ class ControlProcess(object):
  
     def close(self):
         self.done = True
-        opt_data = {'state': None, 'dt':None, 'done':self.done, 'params':None}
+        opt_data = {
+            'state': None,
+            'dt': None,
+            'done': self.done,
+            'params': None,
+            'mean_action_override': None,
+        }
         self.opt_queue.put(opt_data)
         self.opt_process.join()
         try:
@@ -246,6 +273,7 @@ def optimize_process(control_string, opt_queue, result_queue):
         current_state = opt_data['state']
         state_tensor = torch.as_tensor(current_state,**controller.tensor_args).unsqueeze(0)
         shift_steps = opt_data['shift_steps']
+        mean_action_override = opt_data.get('mean_action_override')
 
         
         # update goal pose if it's not none
@@ -256,6 +284,11 @@ def optimize_process(control_string, opt_queue, result_queue):
             if(goal_count == 100):
                 #controller.reset_mean()
                 controller.reset_covariance()
+
+        if mean_action_override is not None:
+            controller._mean_action_override = torch.as_tensor(
+                mean_action_override, **controller.tensor_args
+            )
 
         mpc_time = time.time()
         command = list(controller.optimize(state_tensor, shift_steps=shift_steps))

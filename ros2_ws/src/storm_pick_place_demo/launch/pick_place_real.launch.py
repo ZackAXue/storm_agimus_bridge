@@ -19,6 +19,30 @@ from agimus_demos_common.launch_utils import generate_default_franka_args, gener
 from agimus_demos_common.static_transform_publisher_node import static_transform_publisher_node
 
 
+_TASK_TO_FILES: dict[str, tuple[str, str, str]] = {
+    "floor": (
+        "object_manager_params.yaml",
+        "pick_place_task_manager_params.yaml",
+        "pick_place_world.yml",
+    ),
+    "shelf": (
+        "object_manager_params_shelf.yaml",
+        "pick_place_task_manager_params_shelf.yaml",
+        "pick_place_world_shelf.yml",
+    ),
+    "shelf_mustard_retreat": (
+        "object_manager_params_shelf_mustard.yaml",
+        "pick_place_task_manager_params_shelf_mustard_retreat.yaml",
+        "pick_place_world_shelf.yml",
+    ),
+    "shelf_mustard_direct": (
+        "object_manager_params_shelf_mustard.yaml",
+        "pick_place_task_manager_params_shelf_mustard_direct.yaml",
+        "pick_place_world_shelf.yml",
+    ),
+}
+
+
 def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescriptionEntity]:
     arm_id = LaunchConfiguration("arm_id")
     enable_motion = LaunchConfiguration("enable_motion")
@@ -72,8 +96,15 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         output="screen",
     )
 
+    task_str = context.perform_substitution(LaunchConfiguration("task"))
+    if task_str not in _TASK_TO_FILES:
+        raise RuntimeError(
+            f"Unknown task '{task_str}'. Valid: {list(_TASK_TO_FILES.keys())}"
+        )
+    obj_basename, task_basename, world_basename = _TASK_TO_FILES[task_str]
+
     obj_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_pick_place_demo"), "config", "object_manager_params.yaml"]
+        [FindPackageShare("storm_pick_place_demo"), "config", obj_basename]
     )
     object_manager_node = Node(
         package="storm_pick_place_demo",
@@ -90,13 +121,13 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
         name="storm_mppi_planner",
-        parameters=[storm_yaml, {"armed": armed_param}],
+        parameters=[storm_yaml, {"armed": armed_param, "storm_world": world_basename}],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
     )
 
     task_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_pick_place_demo"), "config", "pick_place_task_manager_params.yaml"]
+        [FindPackageShare("storm_pick_place_demo"), "config", task_basename]
     )
     task_node = Node(
         package="storm_pick_place_demo",
@@ -150,6 +181,12 @@ def generate_launch_description():
             default_value="true",
             description="Launch RViz2.",
             choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "task",
+            default_value="floor",
+            description="Pick-and-place scenario. Selects object/task/world configs.",
+            choices=list(_TASK_TO_FILES.keys()),
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])

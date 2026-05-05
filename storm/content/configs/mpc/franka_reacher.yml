@@ -76,7 +76,7 @@ model:
 cost:
   goal_pose:
     vec_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-    weight: [100.0, 200.0]
+    weight: [20.0, 40.0] # 100, 200 
     position_gaussian_params: {'n':0, 'c':0.0, 's':0.0, 'r':10.0}
     orientation_gaussian_params: {'n':0, 'c':0.0, 's':0.0, 'r':10.0}
     hinge_val: -1
@@ -97,8 +97,8 @@ cost:
     gaussian_params: {'n':0, 'c':0.5, 's':0, 'r':5.0}
     
   primitive_collision:
-    weight: 2000.0
-    distance_threshold: 0.05
+    weight: 10
+    distance_threshold: 0.02
     violation_clip_max: 0.2
     violation_scale: 0.25
     gaussian_params: {'n':0, 'c':0.0, 's':0, 'r':10.0}
@@ -124,7 +124,7 @@ cost:
     gaussian_params: {'n':0, 'c':0.2, 's':0, 'r':5.0}
 
   ee_vel:
-    weight: 0.0
+    weight: 20.0
     vec_weight: [1.0, 1.0, 1.0] #, 0.0, 0.0, 0.0]
     gaussian_params: {'n':0, 'c':0.0, 's':0.0, 'r':5.0}
     
@@ -165,15 +165,15 @@ cost:
 
 mppi:
   horizon           : 50
-  init_cov          : 0.05 #.5 #.5
-  gamma             : 0.98
+  init_cov          : 0.05 #.05 #.5
+  gamma             : 0.90
   n_iters           : 1
-  step_size_mean    : 0.98
-  step_size_cov     : 0.7
+  step_size_mean    : 0.98 #0.98
+  step_size_cov     : 0.7 #0.7
   beta              : 0.7
   alpha             : 1
   num_particles     : 1000 #10000
-  update_cov        : True
+  update_cov        : false
   cov_type          : 'full_AxA' # 
   kappa             : 0.005
   null_act_frac     : 0.01
@@ -192,11 +192,14 @@ mppi:
 
   cat_primitive_collision:
     enabled: true
-    p_max: 0.5      # was 0.01 — at worst violation, kill ~50% of rollouts per step
+    # Reverted p_max + distance_threshold to pre-feedback values to test whether
+    # CaT was repelling MPPI from the grasp surface during shelf_mustard pick.
+    # Symptom: arm approaches L2 then drifts to L3 while diff_warmstart cursor freezes.
+    p_max: 0.01      # was 0.07
     tau_c: 0.90     # was 0.95 — slightly more responsive EMA
     tau_b: 0.90     # was 0.95
     eps: 1.0e-6
-    distance_threshold: 0.05
+    distance_threshold: 0.05 # was 0.025
     violation_clip_max: 0.2
     violation_scale: 0.25
 
