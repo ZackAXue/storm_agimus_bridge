@@ -112,6 +112,9 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     diff_str = context.perform_substitution(LaunchConfiguration("diff"))
+    pth_str = context.perform_substitution(LaunchConfiguration("pth"))
+    if pth_str == "true" and diff_str != "true":
+        raise RuntimeError("pth:=true requires diff:=true because PTH-MPPI scales diffusion-guided MPPI rollouts.")
     bridge_yaml_basename = (
         "storm_mppi_planner_params_diff.yaml" if diff_str == "true"
         else "storm_mppi_planner_params.yaml"
@@ -121,6 +124,11 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
     viz_rollouts_str = context.perform_substitution(LaunchConfiguration("viz_rollouts"))
     viz_rollouts_param = {"viz_rollouts.enabled": viz_rollouts_str == "true"}
+    pth_scale_mode = context.perform_substitution(LaunchConfiguration("pth_scale_mode"))
+    pth_param = {
+        "pth_mppi.enabled": pth_str == "true",
+        "pth_mppi.scale_mode": pth_scale_mode,
+    }
     storm_planner_node = Node(
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
@@ -130,6 +138,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
             storm_yaml,
             {"armed": armed_param, "storm_world": world_basename},
             viz_rollouts_param,
+            pth_param,
         ],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
@@ -219,6 +228,18 @@ def generate_launch_description():
             default_value="false",
             description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
             choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "pth",
+            default_value="false",
+            description="Enable PTH-MPPI exploration scaling; requires diff:=true.",
+            choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "pth_scale_mode",
+            default_value="per_joint",
+            description="PTH-MPPI scale mode: scalar=Phase 1, per_joint=Phase 2.",
+            choices=["scalar", "per_joint"],
         ),
         DeclareLaunchArgument(
             "viz_rollouts",
