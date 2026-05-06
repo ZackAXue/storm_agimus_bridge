@@ -103,7 +103,8 @@ class ControlProcess(object):
     
         return curr_state
     def get_command_debug(
-        self, t_step, curr_state, debug=False, control_dt=0.01, mean_action_override=None
+        self, t_step, curr_state, debug=False, control_dt=0.01,
+        mean_action_override=None, pth_action_scale=None, pth_knot_scale=None
     ):
         """ This function runs the controller in the same process and waits for optimization to  complete before return of a new command
         Args:
@@ -125,6 +126,16 @@ class ControlProcess(object):
             self.controller._mean_action_override = torch.as_tensor(
                 mean_action_override, **self.controller.tensor_args
             )
+        self.controller._pth_action_scale = (
+            torch.as_tensor(pth_action_scale, **self.controller.tensor_args)
+            if pth_action_scale is not None
+            else None
+        )
+        self.controller._pth_knot_scale = (
+            torch.as_tensor(pth_knot_scale, **self.controller.tensor_args)
+            if pth_knot_scale is not None
+            else None
+        )
 
         mpc_time = time.time()
         command = list(self.controller.optimize(state_tensor, shift_steps=shift_steps))
@@ -148,7 +159,8 @@ class ControlProcess(object):
         return act, command_tstep_buffer, self.command[1], command_buffer
 
     def get_command(
-        self, t_step, curr_state, debug=False, control_dt=0.01, mean_action_override=None
+        self, t_step, curr_state, debug=False, control_dt=0.01,
+        mean_action_override=None, pth_action_scale=None, pth_knot_scale=None
     ):
         if(self.opt_queue.empty()):# and self.command is None):
             # integrate current state to mpc_dt:
@@ -167,6 +179,12 @@ class ControlProcess(object):
             mean_action = None
             if mean_action_override is not None:
                 mean_action = torch.as_tensor(mean_action_override).detach().cpu()
+            pth_scale = None
+            if pth_action_scale is not None:
+                pth_scale = torch.as_tensor(pth_action_scale).detach().cpu()
+            pth_knot = None
+            if pth_knot_scale is not None:
+                pth_knot = torch.as_tensor(pth_knot_scale).detach().cpu()
 
             opt_data = {
                 'state': curr_state,
@@ -176,6 +194,8 @@ class ControlProcess(object):
                 'shift_steps': shift_steps,
                 'pred_mpc_dt': self.mpc_dt,
                 'mean_action_override': mean_action,
+                'pth_action_scale': pth_scale,
+                'pth_knot_scale': pth_knot,
             }
             
             self.start_time = time.time()
@@ -200,6 +220,7 @@ class ControlProcess(object):
             self.top_values = command_data['top_values']
             self.top_trajs = command_data['top_trajs']
             self.top_idx = command_data['top_idx']
+            self.pth_sampled_clamp_ratio = command_data.get('pth_sampled_clamp_ratio')
             
             
             
@@ -236,6 +257,8 @@ class ControlProcess(object):
             'done': self.done,
             'params': None,
             'mean_action_override': None,
+            'pth_action_scale': None,
+            'pth_knot_scale': None,
         }
         self.opt_queue.put(opt_data)
         self.opt_process.join()
@@ -275,6 +298,8 @@ def optimize_process(control_string, opt_queue, result_queue):
         state_tensor = torch.as_tensor(current_state,**controller.tensor_args).unsqueeze(0)
         shift_steps = opt_data['shift_steps']
         mean_action_override = opt_data.get('mean_action_override')
+        pth_action_scale = opt_data.get('pth_action_scale')
+        pth_knot_scale = opt_data.get('pth_knot_scale')
 
         
         # update goal pose if it's not none
@@ -290,6 +315,16 @@ def optimize_process(control_string, opt_queue, result_queue):
             controller._mean_action_override = torch.as_tensor(
                 mean_action_override, **controller.tensor_args
             )
+        controller._pth_action_scale = (
+            torch.as_tensor(pth_action_scale, **controller.tensor_args)
+            if pth_action_scale is not None
+            else None
+        )
+        controller._pth_knot_scale = (
+            torch.as_tensor(pth_knot_scale, **controller.tensor_args)
+            if pth_knot_scale is not None
+            else None
+        )
 
         mpc_time = time.time()
         command = list(controller.optimize(state_tensor, shift_steps=shift_steps))
@@ -299,11 +334,15 @@ def optimize_process(control_string, opt_queue, result_queue):
         top_idx = controller.top_idx
         top_values = controller.top_values
         top_trajs = controller.top_trajs
+        pth_sampled_clamp_ratio = getattr(controller, 'pth_sampled_clamp_ratio', None)
+        if pth_sampled_clamp_ratio is not None:
+            pth_sampled_clamp_ratio = float(pth_sampled_clamp_ratio.detach().cpu().item())
         
         command[0] = command[0].cpu().numpy()
         
         result = {'command':command, 't_step': opt_data['t_step'], 'mpc_dt': mpc_time,
-                  'top_values':top_values, 'top_trajs':top_trajs, 'top_idx':top_idx}
+                  'top_values':top_values, 'top_trajs':top_trajs, 'top_idx':top_idx,
+                  'pth_sampled_clamp_ratio': pth_sampled_clamp_ratio}
         result_queue.put(result)
         i = time.time() - start_time
     return True

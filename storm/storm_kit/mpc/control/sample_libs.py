@@ -52,6 +52,9 @@ class SampleLib:
         self.stomp_matrix, self.stomp_scale_tril = get_stomp_cov(self.horizon, self.d_action, tensor_args=self.tensor_args)
     def get_samples(self, sample_shape, base_seed, current_state=None, **kwargs):
         raise NotImplementedError
+
+    def get_knot_time_offsets(self, control_dt):
+        return None
     
     def filter_samples(self, eps):
         #print(eps)
@@ -162,12 +165,31 @@ class KnotSampleLib(object):
     # Sample splines from knot points:
         # iteratre over action dimension:
         knot_samples = self.knot_points.view(sample_shape[0], self.d_action, self.n_knots)
+        pth_knot_scale = kwargs.get("pth_knot_scale")
+        if pth_knot_scale is not None:
+            pth_knot_scale = torch.as_tensor(pth_knot_scale, **self.tensor_args)
+            if pth_knot_scale.shape != (self.n_knots, self.d_action):
+                raise ValueError(
+                    f"pth_knot_scale must be [K,A]={(self.n_knots, self.d_action)}, "
+                    f"got {tuple(pth_knot_scale.shape)}"
+                )
+            knot_samples = knot_samples * pth_knot_scale.transpose(0, 1).unsqueeze(0)
         self.samples = torch.zeros((sample_shape[0], self.horizon, self.d_action), **self.tensor_args)
         for i in range(sample_shape[0]):
             for j in range(self.d_action):
                 self.samples[i,:,j] = bspline(knot_samples[i,j,:], n=self.horizon, degree=self.degree)
         
         return self.samples
+
+    def get_knot_time_offsets(self, control_dt):
+        if self.n_knots <= 0:
+            return None
+        return torch.linspace(
+            0.0,
+            float(max(self.horizon - 1, 0)) * float(control_dt),
+            self.n_knots,
+            **self.tensor_args,
+        )
 class RandomSampleLib(SampleLib):
     def __init__(self, horizon=0, d_action=0, seed=0, mean=None, scale_tril=None, covariance_matrix=None,
                  tensor_args={'device':"cpu", 'dtype':torch.float32}, fixed_samples=False, **kwargs):
@@ -305,7 +327,8 @@ class MultipleSampleLib(SampleLib):
         self.fixed_samples = fixed_samples
         self.samples = None
     def get_samples(self, sample_shape, base_seed=None, **kwargs):
-        if(self.fixed_samples and self.samples is None):
+        pth_knot_scale = kwargs.get("pth_knot_scale")
+        if((self.fixed_samples and self.samples is None) or pth_knot_scale is not None):
             cat_list = []
             sample_shape = list(sample_shape)
             for ki, k in enumerate(self.sample_ratio.keys()):
@@ -313,14 +336,26 @@ class MultipleSampleLib(SampleLib):
                     continue
                 n_samples = round(sample_shape[0] * self.sample_ratio[k])
                 s_shape = torch.Size([n_samples])
-                #if(k == 'halton' or k == 'random'):
-                samples = self.sample_fns[k](sample_shape=s_shape)
-                #else:
-                #    samples = self.sample_fns[k](sample_shape=s_shape)
+                if "knot" in k:
+                    samples = self.sample_fns[k](sample_shape=s_shape, pth_knot_scale=pth_knot_scale)
+                else:
+                    samples = self.sample_fns[k](sample_shape=s_shape)
                 cat_list.append(samples)
                 samples = torch.cat(cat_list, dim=0)
                 self.samples = samples
         return self.samples
+
+    def get_knot_time_offsets(self, control_dt):
+        for sample_type, ratio in self.sample_ratio.items():
+            if ratio <= 0.0 or "knot" not in sample_type:
+                continue
+            sample_lib = (
+                self.knot_halton_sample_lib
+                if sample_type == "halton-knot"
+                else self.knot_random_sample_lib
+            )
+            return sample_lib.get_knot_time_offsets(control_dt)
+        return None
         
 class HaltonStompSampleLib(SampleLib):
     def __init__(self, horizon=0, d_action=0, seed=0, mean=None, scale_tril=None, covariance_matrix=None,

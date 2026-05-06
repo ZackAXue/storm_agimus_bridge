@@ -125,9 +125,11 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     viz_rollouts_str = context.perform_substitution(LaunchConfiguration("viz_rollouts"))
     viz_rollouts_param = {"viz_rollouts.enabled": viz_rollouts_str == "true"}
     pth_scale_mode = context.perform_substitution(LaunchConfiguration("pth_scale_mode"))
+    pth_apply_to = context.perform_substitution(LaunchConfiguration("pth_apply_to"))
     pth_param = {
         "pth_mppi.enabled": pth_str == "true",
         "pth_mppi.scale_mode": pth_scale_mode,
+        "pth_mppi.apply_to": pth_apply_to,
     }
     storm_planner_node = Node(
         package="storm_agimus_bridge",
@@ -238,8 +240,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "pth_scale_mode",
             default_value="per_joint",
-            description="PTH-MPPI scale mode: scalar=Phase 1, per_joint=Phase 2.",
+            description="PTH-MPPI scale mode: scalar=Phase 1, per_joint=Phase 2/3.",
             choices=["scalar", "per_joint"],
+        ),
+        DeclareLaunchArgument(
+            "pth_apply_to",
+            default_value="dense",
+            description="PTH-MPPI application point: dense=Phase 2, knot=Phase 3B.",
+            choices=["dense", "knot"],
         ),
         DeclareLaunchArgument(
             "viz_rollouts",

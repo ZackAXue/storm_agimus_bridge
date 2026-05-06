@@ -52,7 +52,10 @@ class BaseTask():
         return True
 
 
-    def get_command(self, t_step, curr_state, control_dt, WAIT=False, mean_action_override=None):
+    def get_command(
+        self, t_step, curr_state, control_dt, WAIT=False,
+        mean_action_override=None, pth_action_scale=None, pth_knot_scale=None
+    ):
 
         # predict forward from previous action and previous state:
         #self.state_filter.predict_internal_state(self.prev_qdd_des)
@@ -68,6 +71,8 @@ class BaseTask():
                 state_tensor.numpy(),
                 control_dt=control_dt,
                 mean_action_override=mean_action_override,
+                pth_action_scale=pth_action_scale,
+                pth_knot_scale=pth_knot_scale,
             )
         else:
             next_command, val, info, best_action = self.control_process.get_command(
@@ -75,6 +80,8 @@ class BaseTask():
                 state_tensor.numpy(),
                 control_dt=control_dt,
                 mean_action_override=mean_action_override,
+                pth_action_scale=pth_action_scale,
+                pth_knot_scale=pth_knot_scale,
             )
         self.last_command_buffer = best_action
 

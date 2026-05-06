@@ -162,9 +162,20 @@ class OLGaussianMPC(Controller):
         """
         delta = self.sample_lib.get_samples(sample_shape=shape, seed=base_seed)
         return delta
+
+    def get_knot_time_offsets(self, control_dt):
+        get_offsets = getattr(self.sample_lib, "get_knot_time_offsets", None)
+        if get_offsets is None:
+            return None
+        return get_offsets(control_dt)
         
     def sample_actions(self, state=None):
-        delta = self.sample_lib.get_samples(sample_shape=self.sample_shape, base_seed=self.seed_val + self.num_steps)
+        pth_knot_scale = getattr(self, "_pth_knot_scale", None)
+        delta = self.sample_lib.get_samples(
+            sample_shape=self.sample_shape,
+            base_seed=self.seed_val + self.num_steps,
+            pth_knot_scale=pth_knot_scale,
+        )
 
 
         #add zero-noise seq so mean is always a part of samples
@@ -183,15 +194,33 @@ class OLGaussianMPC(Controller):
                                                                       self.horizon,
                                                                       self.d_action)
 
+        pth_action_scale = getattr(self, "_pth_action_scale", None)
+        if pth_action_scale is not None:
+            pth_action_scale = torch.as_tensor(pth_action_scale, **self.tensor_args)
+            if pth_action_scale.ndim == 1:
+                pth_action_scale = pth_action_scale.view(1, self.horizon, 1)
+            elif pth_action_scale.ndim == 2:
+                pth_action_scale = pth_action_scale.view(1, self.horizon, self.d_action)
+            else:
+                raise ValueError(
+                    f"_pth_action_scale must be [H] or [H,A], got {tuple(pth_action_scale.shape)}"
+                )
+            scaled_delta = scaled_delta * pth_action_scale
 
 
         #
         debug_act = delta[:,:,0].cpu().numpy()
 
-        act_seq = self.mean_action.unsqueeze(0) + scaled_delta
+        unclamped_act_seq = self.mean_action.unsqueeze(0) + scaled_delta
         
 
-        act_seq = scale_ctrl(act_seq, self.action_lows, self.action_highs, squash_fn=self.squash_fn)
+        act_seq = scale_ctrl(unclamped_act_seq, self.action_lows, self.action_highs, squash_fn=self.squash_fn)
+        if pth_action_scale is not None:
+            self.pth_sampled_clamp_ratio = torch.mean(
+                (torch.abs(act_seq - unclamped_act_seq) > 1.0e-6).to(dtype=self.tensor_args["dtype"])
+            )
+        else:
+            self.pth_sampled_clamp_ratio = None
         
 
         append_acts = self.best_traj.unsqueeze(0)
