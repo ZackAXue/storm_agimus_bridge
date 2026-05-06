@@ -223,8 +223,9 @@ class ControlProcess(object):
         return command[f_idx:], command_tstep[f_idx:]
 
     def update_params(self, **kwargs):
-        
-        self.params = kwargs
+        if self.params is None:
+            self.params = {}
+        self.params.update(kwargs)
 
  
     def close(self):

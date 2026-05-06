@@ -42,6 +42,8 @@ class ArmReacher(ArmBase):
         self.goal_state = None
         self.goal_ee_pos = None
         self.goal_ee_rot = None
+        self.diff_ref_q = None
+        self.diff_ref_weight = 0.0
         
         device = self.tensor_args['device']
         float_dtype = self.tensor_args['dtype']
@@ -90,6 +92,12 @@ class ArmReacher(ArmBase):
 
 
         cost += goal_cost
+
+        if self.diff_ref_q is not None and self.diff_ref_weight > 0.0:
+            q_seq = state_batch[:, :, 0:self.n_dofs]
+            h = min(int(q_seq.shape[1]), int(self.diff_ref_q.shape[0]))
+            q_err = q_seq[:, :h, :] - self.diff_ref_q[:h, :].unsqueeze(0)
+            cost[:, :h] += self.diff_ref_weight * torch.sum(torch.square(q_err), dim=-1)
         
         # joint l2 cost
         if(self.exp_params['cost']['joint_l2']['weight'] > 0.0 and goal_state is not None):
@@ -119,6 +127,8 @@ class ArmReacher(ArmBase):
         goal_ee_pos=None,
         goal_ee_rot=None,
         goal_ee_quat=None,
+        diff_ref_q=None,
+        diff_ref_weight=None,
         world_params=None,
         dynamic_world_spheres=None,
     ):
@@ -152,6 +162,11 @@ class ArmReacher(ArmBase):
             self.goal_state = torch.as_tensor(goal_state, **self.tensor_args).unsqueeze(0)
             self.goal_ee_pos, self.goal_ee_rot = self.dynamics_model.robot_model.compute_forward_kinematics(self.goal_state[:,0:self.n_dofs], self.goal_state[:,self.n_dofs:2*self.n_dofs], link_name=self.exp_params['model']['ee_link_name'])
             self.goal_ee_quat = matrix_to_quaternion(self.goal_ee_rot)
+
+        if diff_ref_q is not None:
+            self.diff_ref_q = torch.as_tensor(diff_ref_q, **self.tensor_args)
+        if diff_ref_weight is not None:
+            self.diff_ref_weight = float(diff_ref_weight)
         
         return True
     

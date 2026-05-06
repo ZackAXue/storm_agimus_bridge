@@ -169,3 +169,62 @@ Recommended next steps:
 4. Test `feedforward_mode:=gravity` or `none` if exposed by params, because inverse dynamics with noisy `ddq_des` can inject oscillatory torques.
 5. Consider making diffusion mode publish a bounded velocity target rather than acceleration-integrated position commands.
 
+## Current Working Settings
+
+Updated 2026-05-06 after reducing the remaining shake enough for the initial phase to behave better.
+
+### Diffusion reference cost
+
+Diffusion is now used both as a mean-action warm start and as an MPPI rollout cost. The rollout cost penalizes joint-position error against the current diffusion spline horizon:
+
+```python
+cost += diff_ref_weight * sum((q_rollout - q_ref) ** 2)
+```
+
+Current launch/config value:
+
+```yaml
+diff_warmstart.tracking_cost_weight: 10.0
+```
+
+The reference horizon is sampled from `DiffWarmstart.reference_horizon()` and passed through `ReacherTask.update_params(...)` into the MPPI child process. `ControlProcess.update_params(...)` now merges pending parameter updates so per-tick reference updates do not drop goal updates.
+
+### Diffusion acceleration warm-start
+
+Current `a_nom` uses PD tracking of spline position/velocity only, without the spline second-derivative feedforward term:
+
+```python
+a = kp * (q_ref - q) + kd * (dq_ref - dq)
+```
+
+Current tracker defaults:
+
+```python
+kp = 2.0
+kd = 2.5
+max_acc = 3.0
+max_vel = 0.8
+```
+
+The prior pure spline-acceleration test was much worse, and a weaker PD tracker was also worse.
+
+### MPPI smoothing parameters
+
+Current `storm/content/configs/mpc/franka_reacher.yml` MPPI changes:
+
+```yaml
+mppi:
+  init_cov: 0.02
+  step_size_mean: 0.35
+  kappa: 0.003
+```
+
+These replaced the earlier aggressive settings:
+
+```yaml
+init_cov: 0.05
+step_size_mean: 0.98
+kappa: 0.005
+```
+
+The working interpretation is that the remaining shake was mostly MPPI first-action jitter / trajectory switching. Reducing `step_size_mean`, reducing covariance, and adding the explicit diffusion reference cost aligned MPPI with the reference instead of letting the PD warm-start and MPPI objective fight.
