@@ -114,14 +114,27 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         output="screen",
     )
 
+    diff_str = context.perform_substitution(LaunchConfiguration("diff"))
+    storm_task_file = "franka_reacher_diff.yml" if diff_str == "true" else "franka_reacher_vanilla.yml"
+    bridge_yaml_basename = (
+        "storm_mppi_planner_params_diff.yaml" if diff_str == "true"
+        else "storm_mppi_planner_params.yaml"
+    )
     storm_yaml = PathJoinSubstitution(
-        [FindPackageShare("storm_agimus_bridge"), "config", "storm_mppi_planner_params.yaml"]
+        [FindPackageShare("storm_agimus_bridge"), "config", bridge_yaml_basename]
     )
     storm_planner_node = Node(
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
         name="storm_mppi_planner",
-        parameters=[storm_yaml, {"armed": armed_param, "storm_world": world_basename}],
+        parameters=[
+            storm_yaml,
+            {
+                "armed": armed_param,
+                "storm_world": world_basename,
+                "storm_task_file": storm_task_file,
+            },
+        ],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
     )
@@ -148,12 +161,17 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         )
     )
 
+    # Always include pb_diff paths so `import diffuser` works when diff:=true.
     storm_root = str(Path("/workspace/storm"))
+    pb_diff_paths = "/workspace/pb_diff:/workspace/pb_diff/pb_diff_envs"
     set_storm_env = [
         SetEnvironmentVariable("STORM_ROOT", storm_root),
         SetEnvironmentVariable(
             "PYTHONPATH",
-            [TextSubstitution(text=storm_root), TextSubstitution(text=":"), EnvironmentVariable("PYTHONPATH")],
+            [
+                TextSubstitution(text=storm_root + ":" + pb_diff_paths + ":"),
+                EnvironmentVariable("PYTHONPATH"),
+            ],
         ),
     ]
 
@@ -187,6 +205,12 @@ def generate_launch_description():
             default_value="floor",
             description="Pick-and-place scenario. Selects object/task/world configs.",
             choices=list(_TASK_TO_FILES.keys()),
+        ),
+        DeclareLaunchArgument(
+            "diff",
+            default_value="false",
+            description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
+            choices=["true", "false"],
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])

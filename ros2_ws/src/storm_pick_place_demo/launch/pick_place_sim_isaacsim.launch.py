@@ -115,6 +115,12 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     pth_str = context.perform_substitution(LaunchConfiguration("pth"))
     if pth_str == "true" and diff_str != "true":
         raise RuntimeError("pth:=true requires diff:=true because PTH-MPPI scales diffusion-guided MPPI rollouts.")
+    if pth_str == "true":
+        storm_task_file = "franka_reacher_pth.yml"
+    elif diff_str == "true":
+        storm_task_file = "franka_reacher_diff.yml"
+    else:
+        storm_task_file = "franka_reacher_vanilla.yml"
     bridge_yaml_basename = (
         "storm_mppi_planner_params_diff.yaml" if diff_str == "true"
         else "storm_mppi_planner_params.yaml"
@@ -138,7 +144,11 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         parameters=[
             {"use_sim_time": True},
             storm_yaml,
-            {"armed": armed_param, "storm_world": world_basename},
+            {
+                "armed": armed_param,
+                "storm_world": world_basename,
+                "storm_task_file": storm_task_file,
+            },
             viz_rollouts_param,
             pth_param,
         ],

@@ -40,6 +40,21 @@ Notes:
 
 - `storm_agimus_bridge` publishes `control` (`linear_feedback_controller_msgs/Control`) which drives the torque LFC.
 - Tune MPPI + LFC parameters in `storm_agimus_bridge/config/storm_mppi_planner_params.yaml`.
+- Useful launch arguments:
+  - `task:=floor|shelf|shelf_mustard_retreat|shelf_mustard_direct`
+  - `diff:=true` enables diffusion warm-start and publishes `/storm_pick_place/diff_warmstart_path`, `/storm_pick_place/diff_warmstart_path_spline`, and `/storm_pick_place/diff_warmstart_cursor`.
+  - `pth:=true` enables PTH-MPPI; it requires `diff:=true`. Use `pth_scale_mode:=scalar|per_joint` and `pth_apply_to:=dense|knot` to select the mode.
+  - `viz_rollouts:=true` publishes top-K MPPI rollout paths to `/storm_pick_place/mppi_rollouts` for RViz debugging.
+  - `n_cycles:=N` stops after `N` cycles; `-1` preserves the configured loop behavior.
+
+Example with Diff-MPPI, PTH-MPPI, and rollout visualization:
+
+```bash
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py \
+  armed:=true with_rviz:=true gz_headless:=true \
+  task:=shelf_mustard_direct diff:=true pth:=true \
+  pth_scale_mode:=per_joint pth_apply_to:=dense viz_rollouts:=true
+```
 
 ## Run (Real Robot)
 

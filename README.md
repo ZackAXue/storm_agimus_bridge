@@ -101,6 +101,35 @@ ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true 
 ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_direct
 ```
 
+Diff-MPPI, PTH-MPPI, and MPPI rollout visualization are opt-in for the same mustard tasks:
+
+```bash
+# Diff-MPPI warm start only. RViz shows the raw/spline warm-start path and cursor.
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_retreat diff:=true
+
+# PTH-MPPI: diffusion warm start plus precision-head exploration scaling.
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_retreat diff:=true pth:=true pth_scale_mode:=per_joint pth_apply_to:=dense
+
+# Debug MPPI top-K rollout paths in RViz.
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_direct diff:=true viz_rollouts:=true
+```
+
+Common `pick_place_sim_isaacsim.launch.py` arguments:
+
+| Argument | Default | Choices / notes |
+| --- | --- | --- |
+| `armed` | `true` | `true` / `false`; when false, planner and gripper commands are disarmed. |
+| `with_rviz` | `true` | `true` / `false`; launches the bundled `pick_place.rviz`. |
+| `task` | `floor` | `floor`, `shelf`, `shelf_mustard_retreat`, `shelf_mustard_direct`. |
+| `n_cycles` | `-1` | Positive values stop after that many cycles; `-1` preserves YAML loop behavior. |
+| `diff` | `false` | Enables diffusion warm-start and uses `storm_mppi_planner_params_diff.yaml`. |
+| `pth` | `false` | Enables PTH-MPPI; requires `diff:=true`. |
+| `pth_scale_mode` | `per_joint` | `scalar` or `per_joint`. |
+| `pth_apply_to` | `dense` | `dense` or `knot`. |
+| `viz_rollouts` | `false` | Publishes top-K MPPI rollouts to `/storm_pick_place/mppi_rollouts` for RViz. |
+
+When `diff:=true`, the planner also publishes `/storm_pick_place/diff_warmstart_path`, `/storm_pick_place/diff_warmstart_path_spline`, and `/storm_pick_place/diff_warmstart_cursor`.
+
 Both variants run a single cycle (`loop_forever: false`) and use the YAML-driven `phase_sequence` parameter (see `pick_place_task_manager_params_shelf_mustard_*.yaml`). The phase order can be edited in those files without touching code.
 
 ### Cycle behavior

@@ -6,8 +6,12 @@ pick_place_task_manager:
 
     # Horizontal pick at the upper part of the bottle (~3cm below the bottle top).
     # Bottle vertical extent: 0.5635..0.7585 (center 0.661). TCP z = 0.73.
+    # prev pick_xyzquat: [0.7218, -0.1711, 0.72, 0.7071068, 0.0, 0.7071068, 0.0]
+    # Tilted ~18 deg toward face-down: original quat composed with R_y(18 deg).
+    # Approach in base = (cos18, 0, -sin18) = (0.951, 0, -0.309).
+    # Pregrasp inherits this orientation (offset only shifts translation).
     pick_frame: fer_link0
-    pick_xyzquat: [0.7218, -0.1711, 0.73, 0.7071068, 0.0, 0.7071068, 0.0]
+    pick_xyzquat: [0.7218, -0.1711, 0.70, 0.8090, 0.0, 0.5878, 0.0]
 
     # Horizontal place on the upper shelf layer.
     # TCP z = upper_slab_top (0.8946) + grip_above_bottom (0.166) + ~10mm clearance.
@@ -20,9 +24,9 @@ pick_place_task_manager:
     # After grasp, lift backs the bottle clear of the back columns at x=0.488,
     # then we re-enter the shelf at the upper layer.
     pregrasp_offset: [-0.10, 0.0, 0.0]
-    preplace_offset: [0.0, 0.0, 0.0]
+    preplace_offset: [0.0, 0.2, 0.0]
     # Pure -x back-out, no y motion. Lands at (0.4218, -0.1711, 0.73).
-    postgrasp_retreat_offset: [-0.30, 0.0, 0.0]
+    postgrasp_retreat_offset: [-0.38, 0.0, 0.05]
     retreat_offset: [-0.20, 0.0, 0.0]
 
     pos_tolerance: 0.02
@@ -37,9 +41,10 @@ pick_place_task_manager:
     gripper_close_effort: 30.0
 
     phase_sequence:
+      - pregrasp
       - grasp
       - close_gripper
       - postgrasp_retreat
+      - preplace
       - place
       - open_gripper
-      - retreat
