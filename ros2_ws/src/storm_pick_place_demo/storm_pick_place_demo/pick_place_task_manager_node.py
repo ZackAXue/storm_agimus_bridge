@@ -434,7 +434,7 @@ class PickPlaceTaskManagerNode(Node):
         self._current_goal_M = goal_M
         self._publish_goal(goal_M)
 
-        if self._phase == Phase.GRASP and self._diff_close_event_due():
+        if self._phase in (Phase.PREGRASP, Phase.GRASP) and self._diff_close_event_due():
             self.get_logger().info(
                 "Diffusion close event reached: "
                 f"cursor_idx={self._diff_cursor_idx:.2f}, close_idx={self._diff_close_idx:.2f}. "
@@ -443,7 +443,7 @@ class PickPlaceTaskManagerNode(Node):
             self._diff_close_consumed = True
             self._enter_phase(Phase.CLOSE)
             return
-        if self._phase == Phase.PLACE and self._diff_open_event_due():
+        if self._phase in (Phase.PREPLACE, Phase.PLACE) and self._diff_open_event_due():
             self.get_logger().info(
                 "Diffusion open event reached: "
                 f"cursor_idx={self._diff_cursor_idx:.2f}, "
