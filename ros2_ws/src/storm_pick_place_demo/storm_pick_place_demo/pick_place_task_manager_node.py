@@ -102,6 +102,7 @@ class TaskParams:
     gripper_close_width: float
     gripper_close_effort: float
     use_diff_event_poses: bool
+    diff_open_end_hold_sec: float
     diff_event_indices_topic: str
     diff_cursor_idx_topic: str
     phase_sequence: list
@@ -140,7 +141,9 @@ class PickPlaceTaskManagerNode(Node):
         self._current_goal_M: Optional[pin.SE3] = None
         self._diff_close_idx: Optional[float] = None
         self._diff_open_idx: Optional[float] = None
+        self._diff_n_waypoints: Optional[float] = None
         self._diff_cursor_idx: Optional[float] = None
+        self._diff_open_end_reached_wall: Optional[float] = None
         self._diff_close_consumed: bool = False
         self._diff_open_consumed: bool = False
         self._forward_pick_to_place: bool = True
@@ -198,13 +201,16 @@ class PickPlaceTaskManagerNode(Node):
             return
         close_idx = float(msg.data[0])
         open_idx = float(msg.data[1])
+        n_waypoints = float(msg.data[2]) if len(msg.data) >= 3 else -1.0
         self._diff_close_idx = close_idx if close_idx >= 0.0 else None
         self._diff_open_idx = open_idx if open_idx >= 0.0 else None
+        self._diff_n_waypoints = n_waypoints if n_waypoints > 0.0 else None
         self._diff_close_consumed = False
         self._diff_open_consumed = False
+        self._diff_open_end_reached_wall = None
         self.get_logger().info(
             f"Updated diffusion gripper event indices: close_idx={self._diff_close_idx}, "
-            f"open_idx={self._diff_open_idx}"
+            f"open_idx={self._diff_open_idx}, n_waypoints={self._diff_n_waypoints}"
         )
 
     def _diff_cursor_idx_callback(self, msg: Float32) -> None:
@@ -305,6 +311,7 @@ class PickPlaceTaskManagerNode(Node):
         self.declare_parameter("gripper_close_width", 0.01)
         self.declare_parameter("gripper_close_effort", 30.0)
         self.declare_parameter("use_diff_event_poses", True)
+        self.declare_parameter("diff_open_end_hold_sec", 1.0)
         self.declare_parameter("diff_event_indices_topic", "/storm_pick_place/diff_gripper_event_indices")
         self.declare_parameter("diff_cursor_idx_topic", "/storm_pick_place/diff_warmstart_cursor_idx")
 
@@ -371,6 +378,7 @@ class PickPlaceTaskManagerNode(Node):
             gripper_close_width=float(self.get_parameter("gripper_close_width").value),
             gripper_close_effort=float(self.get_parameter("gripper_close_effort").value),
             use_diff_event_poses=b("use_diff_event_poses"),
+            diff_open_end_hold_sec=float(self.get_parameter("diff_open_end_hold_sec").value),
             diff_event_indices_topic=str(self.get_parameter("diff_event_indices_topic").value),
             diff_cursor_idx_topic=str(self.get_parameter("diff_cursor_idx_topic").value),
             phase_sequence=self._parse_phase_sequence(),
@@ -438,7 +446,8 @@ class PickPlaceTaskManagerNode(Node):
         if self._phase == Phase.PLACE and self._diff_open_event_due():
             self.get_logger().info(
                 "Diffusion open event reached: "
-                f"cursor_idx={self._diff_cursor_idx:.2f}, open_idx={self._diff_open_idx:.2f}. "
+                f"cursor_idx={self._diff_cursor_idx:.2f}, "
+                f"end_idx={float(self._diff_n_waypoints or 1.0) - 1.0:.2f}. "
                 "Entering open_gripper."
             )
             self._diff_open_consumed = True
@@ -455,6 +464,17 @@ class PickPlaceTaskManagerNode(Node):
         rot_err = float(np.linalg.norm(rot_vec))
 
         if pos_err < self._params.pos_tolerance and rot_err < self._params.rot_tolerance_rad:
+            if (
+                self._phase == Phase.PLACE
+                and self._params.use_diff_event_poses
+                and self._diff_n_waypoints is not None
+                and not self._diff_open_consumed
+            ):
+                self.get_logger().info(
+                    "PLACE pose reached; waiting for diffusion cursor end before opening gripper.",
+                    throttle_duration_sec=1.0,
+                )
+                return
             self.get_logger().info(
                 f"Phase {self._phase.value} reached: pos_err={pos_err:.3f} m, rot_err={rot_err:.3f} rad"
             )
@@ -481,9 +501,20 @@ class PickPlaceTaskManagerNode(Node):
             return False
         if self._diff_open_consumed:
             return False
-        if self._diff_open_idx is None or self._diff_cursor_idx is None:
+        if self._diff_cursor_idx is None or self._diff_n_waypoints is None:
             return False
-        return float(self._diff_cursor_idx) >= float(self._diff_open_idx)
+        end_idx = max(0.0, float(self._diff_n_waypoints) - 1.0)
+        if float(self._diff_cursor_idx) < end_idx:
+            return False
+        now = time.time()
+        if self._diff_open_end_reached_wall is None:
+            self._diff_open_end_reached_wall = now
+            self.get_logger().info(
+                f"Diffusion cursor reached final waypoint: cursor_idx={self._diff_cursor_idx:.2f}, "
+                f"end_idx={end_idx:.2f}. Waiting {self._params.diff_open_end_hold_sec:.2f}s before opening."
+            )
+            return False
+        return (now - self._diff_open_end_reached_wall) >= self._params.diff_open_end_hold_sec
 
     def _enter_phase(self, phase: Phase) -> None:
         self._phase = phase
@@ -494,6 +525,7 @@ class PickPlaceTaskManagerNode(Node):
         if phase == Phase.PREGRASP:
             self._diff_close_consumed = False
             self._diff_open_consumed = False
+            self._diff_open_end_reached_wall = None
             # Always start with open gripper.
             if self._params.armed:
                 self._gripper.command(
@@ -521,6 +553,8 @@ class PickPlaceTaskManagerNode(Node):
                     )
             else:
                 self.get_logger().info("Skipping gripper close because armed=false.")
+        elif phase == Phase.PLACE:
+            self._diff_open_end_reached_wall = None
         elif phase == Phase.OPEN:
             if self._params.armed:
                 self._gripper.command(
