@@ -443,7 +443,7 @@ class PickPlaceTaskManagerNode(Node):
             self._diff_close_consumed = True
             self._enter_phase(Phase.CLOSE)
             return
-        if self._phase in (Phase.PREPLACE, Phase.PLACE) and self._diff_open_event_due():
+        if self._diff_open_event_due():
             self.get_logger().info(
                 "Diffusion open event reached: "
                 f"cursor_idx={self._diff_cursor_idx:.2f}, "
@@ -500,6 +500,10 @@ class PickPlaceTaskManagerNode(Node):
         if not self._params.use_diff_event_poses:
             return False
         if self._diff_open_consumed:
+            return False
+        if not self._diff_close_consumed:
+            return False
+        if self._phase in (Phase.IDLE, Phase.DONE, Phase.CLOSE, Phase.OPEN):
             return False
         if self._diff_cursor_idx is None or self._diff_n_waypoints is None:
             return False
