@@ -9,10 +9,10 @@ import numpy as np
 import pinocchio as pin
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from std_msgs.msg import String
+from std_msgs.msg import Float32, Float32MultiArray, String
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException
 from tf2_ros.transform_listener import TransformListener
@@ -101,6 +101,9 @@ class TaskParams:
     gripper_open_effort: float
     gripper_close_width: float
     gripper_close_effort: float
+    use_diff_event_poses: bool
+    diff_event_indices_topic: str
+    diff_cursor_idx_topic: str
     phase_sequence: list
 
 
@@ -135,8 +138,37 @@ class PickPlaceTaskManagerNode(Node):
         self._phase: Phase = Phase.IDLE
         self._phase_start_wall: Optional[float] = None
         self._current_goal_M: Optional[pin.SE3] = None
+        self._diff_close_idx: Optional[float] = None
+        self._diff_open_idx: Optional[float] = None
+        self._diff_cursor_idx: Optional[float] = None
+        self._diff_close_consumed: bool = False
+        self._diff_open_consumed: bool = False
         self._forward_pick_to_place: bool = True
         self._completed_cycles: int = 0
+
+        if self._params.use_diff_event_poses:
+            event_qos = QoSProfile(
+                depth=1,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                reliability=ReliabilityPolicy.RELIABLE,
+            )
+            self._sub_diff_event_indices = self.create_subscription(
+                Float32MultiArray,
+                self._params.diff_event_indices_topic,
+                self._diff_event_indices_callback,
+                qos_profile=event_qos,
+            )
+            self._sub_diff_cursor_idx = self.create_subscription(
+                Float32,
+                self._params.diff_cursor_idx_topic,
+                self._diff_cursor_idx_callback,
+                qos_profile=QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+            )
+            self.get_logger().info(
+                "Using diffusion gripper event topics: "
+                f"indices={self._params.diff_event_indices_topic}, "
+                f"cursor={self._params.diff_cursor_idx_topic}"
+            )
 
         # Build phase->next map from the configured phase_sequence.
         seq = self._params.phase_sequence
@@ -159,6 +191,24 @@ class PickPlaceTaskManagerNode(Node):
         if isinstance(v, str):
             return v.strip().lower() in ("1", "true", "t", "yes", "y", "on")
         return bool(v)
+
+    def _diff_event_indices_callback(self, msg: Float32MultiArray) -> None:
+        if len(msg.data) < 2:
+            self.get_logger().warn("Ignoring diffusion event indices message with fewer than 2 values.")
+            return
+        close_idx = float(msg.data[0])
+        open_idx = float(msg.data[1])
+        self._diff_close_idx = close_idx if close_idx >= 0.0 else None
+        self._diff_open_idx = open_idx if open_idx >= 0.0 else None
+        self._diff_close_consumed = False
+        self._diff_open_consumed = False
+        self.get_logger().info(
+            f"Updated diffusion gripper event indices: close_idx={self._diff_close_idx}, "
+            f"open_idx={self._diff_open_idx}"
+        )
+
+    def _diff_cursor_idx_callback(self, msg: Float32) -> None:
+        self._diff_cursor_idx = float(msg.data)
 
     @staticmethod
     def _derive_arm_id(base_frame: str, ee_frame: str) -> str:
@@ -254,6 +304,9 @@ class PickPlaceTaskManagerNode(Node):
         self.declare_parameter("gripper_open_effort", 10.0)
         self.declare_parameter("gripper_close_width", 0.01)
         self.declare_parameter("gripper_close_effort", 30.0)
+        self.declare_parameter("use_diff_event_poses", True)
+        self.declare_parameter("diff_event_indices_topic", "/storm_pick_place/diff_gripper_event_indices")
+        self.declare_parameter("diff_cursor_idx_topic", "/storm_pick_place/diff_warmstart_cursor_idx")
 
         # Ordered list of phase names that defines the per-cycle FSM. The cycle
         # starts at the first entry and restarts there after the last entry
@@ -317,6 +370,9 @@ class PickPlaceTaskManagerNode(Node):
             gripper_open_effort=float(self.get_parameter("gripper_open_effort").value),
             gripper_close_width=float(self.get_parameter("gripper_close_width").value),
             gripper_close_effort=float(self.get_parameter("gripper_close_effort").value),
+            use_diff_event_poses=b("use_diff_event_poses"),
+            diff_event_indices_topic=str(self.get_parameter("diff_event_indices_topic").value),
+            diff_cursor_idx_topic=str(self.get_parameter("diff_cursor_idx_topic").value),
             phase_sequence=self._parse_phase_sequence(),
         )
 
@@ -370,6 +426,25 @@ class PickPlaceTaskManagerNode(Node):
         self._current_goal_M = goal_M
         self._publish_goal(goal_M)
 
+        if self._phase == Phase.GRASP and self._diff_close_event_due():
+            self.get_logger().info(
+                "Diffusion close event reached: "
+                f"cursor_idx={self._diff_cursor_idx:.2f}, close_idx={self._diff_close_idx:.2f}. "
+                "Entering close_gripper."
+            )
+            self._diff_close_consumed = True
+            self._enter_phase(Phase.CLOSE)
+            return
+        if self._phase == Phase.PLACE and self._diff_open_event_due():
+            self.get_logger().info(
+                "Diffusion open event reached: "
+                f"cursor_idx={self._diff_cursor_idx:.2f}, open_idx={self._diff_open_idx:.2f}. "
+                "Entering open_gripper."
+            )
+            self._diff_open_consumed = True
+            self._enter_phase(Phase.OPEN)
+            return
+
         # Check convergence.
         ee_M = self._lookup_ee_in_base()
         if ee_M is None:
@@ -380,7 +455,35 @@ class PickPlaceTaskManagerNode(Node):
         rot_err = float(np.linalg.norm(rot_vec))
 
         if pos_err < self._params.pos_tolerance and rot_err < self._params.rot_tolerance_rad:
+            self.get_logger().info(
+                f"Phase {self._phase.value} reached: pos_err={pos_err:.3f} m, rot_err={rot_err:.3f} rad"
+            )
             self._advance_from(self._phase)
+        elif self._phase == Phase.GRASP:
+            self.get_logger().info(
+                f"Waiting for GRASP convergence: pos_err={pos_err:.3f} m "
+                f"(tol {self._params.pos_tolerance:.3f}), rot_err={rot_err:.3f} rad "
+                f"(tol {self._params.rot_tolerance_rad:.3f})",
+                throttle_duration_sec=1.0,
+            )
+
+    def _diff_close_event_due(self) -> bool:
+        if not self._params.use_diff_event_poses:
+            return False
+        if self._diff_close_consumed:
+            return False
+        if self._diff_close_idx is None or self._diff_cursor_idx is None:
+            return False
+        return float(self._diff_cursor_idx) >= float(self._diff_close_idx)
+
+    def _diff_open_event_due(self) -> bool:
+        if not self._params.use_diff_event_poses:
+            return False
+        if self._diff_open_consumed:
+            return False
+        if self._diff_open_idx is None or self._diff_cursor_idx is None:
+            return False
+        return float(self._diff_cursor_idx) >= float(self._diff_open_idx)
 
     def _enter_phase(self, phase: Phase) -> None:
         self._phase = phase
@@ -389,6 +492,8 @@ class PickPlaceTaskManagerNode(Node):
         self._phase_pub.publish(String(data=phase.value))
 
         if phase == Phase.PREGRASP:
+            self._diff_close_consumed = False
+            self._diff_open_consumed = False
             # Always start with open gripper.
             if self._params.armed:
                 self._gripper.command(
@@ -397,6 +502,10 @@ class PickPlaceTaskManagerNode(Node):
                 )
         elif phase == Phase.CLOSE:
             if self._params.armed:
+                self.get_logger().info(
+                    f"Commanding gripper close: width={self._params.gripper_close_width:.3f}, "
+                    f"effort={self._params.gripper_close_effort:.1f}"
+                )
                 # In simulation, only GripperCommand is typically available.
                 # On hardware, prefer the Franka Grasp action when available.
                 res = self._gripper.grasp(
@@ -405,10 +514,13 @@ class PickPlaceTaskManagerNode(Node):
                     timeout_sec=0.2,
                 )
                 if res is None:
+                    self.get_logger().info("Grasp action unavailable; falling back to GripperCommand close.")
                     self._gripper.command(
                         position=self._params.gripper_close_width,
                         max_effort=self._params.gripper_close_effort,
                     )
+            else:
+                self.get_logger().info("Skipping gripper close because armed=false.")
         elif phase == Phase.OPEN:
             if self._params.armed:
                 self._gripper.command(
@@ -522,7 +634,6 @@ class PickPlaceTaskManagerNode(Node):
         msg.header.frame_id = self._params.base_frame
         msg.pose = se3_to_pose_msg(goal_M)
         self._goal_pub.publish(msg)
-
 
 def main(args=None) -> None:
     rclpy.init(args=args)
