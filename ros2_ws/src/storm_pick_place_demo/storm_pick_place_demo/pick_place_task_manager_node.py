@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import csv
+import json
+import math
+import os
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from enum import Enum
 from typing import Optional
 
@@ -9,10 +14,10 @@ import numpy as np
 import pinocchio as pin
 import rclpy
 from geometry_msgs.msg import PoseStamped
-from std_msgs.msg import String
+from std_msgs.msg import Float32, Float32MultiArray, String
 from rcl_interfaces.msg import ParameterDescriptor, ParameterType
 from rclpy.node import Node
-from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from tf2_ros import Buffer, TransformException
 from tf2_ros.transform_listener import TransformListener
@@ -91,6 +96,9 @@ class TaskParams:
     retreat_offset: np.ndarray
     pos_tolerance: float
     rot_tolerance_rad: float
+    loose_postgrasp_retreat: bool
+    postgrasp_retreat_pos_tolerance: float
+    postgrasp_retreat_rot_tolerance_rad: float
     phase_timeout_sec: float
     cycle_mode: str
     loop_forever: bool
@@ -99,8 +107,17 @@ class TaskParams:
     armed: bool
     gripper_open_width: float
     gripper_open_effort: float
+    gripper_open_speed: float
+    gripper_open_action: str
     gripper_close_width: float
     gripper_close_effort: float
+    use_diff_event_poses: bool
+    diff_open_end_hold_sec: float
+    diff_event_indices_topic: str
+    diff_cursor_idx_topic: str
+    diff_reference_cursor_idx_topic: str
+    run_logging_enabled: bool
+    run_log_dir: str
     phase_sequence: list
 
 
@@ -135,8 +152,54 @@ class PickPlaceTaskManagerNode(Node):
         self._phase: Phase = Phase.IDLE
         self._phase_start_wall: Optional[float] = None
         self._current_goal_M: Optional[pin.SE3] = None
+        self._diff_close_idx: Optional[float] = None
+        self._diff_open_idx: Optional[float] = None
+        self._diff_n_waypoints: Optional[float] = None
+        self._diff_cursor_idx: Optional[float] = None
+        self._diff_reference_cursor_idx: Optional[float] = None
+        self._diff_open_end_reached_wall: Optional[float] = None
+        self._diff_close_consumed: bool = False
+        self._diff_open_consumed: bool = False
         self._forward_pick_to_place: bool = True
         self._completed_cycles: int = 0
+        self._run_log_active: bool = False
+        self._run_log_rows: list[dict] = []
+        self._run_log_start_wall: Optional[float] = None
+        self._run_log_last_wall: Optional[float] = None
+        self._run_log_last_pos: Optional[np.ndarray] = None
+        self._run_log_path_length: float = 0.0
+        self._run_log_index: int = 0
+
+        if self._params.use_diff_event_poses:
+            event_qos = QoSProfile(
+                depth=1,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                reliability=ReliabilityPolicy.RELIABLE,
+            )
+            self._sub_diff_event_indices = self.create_subscription(
+                Float32MultiArray,
+                self._params.diff_event_indices_topic,
+                self._diff_event_indices_callback,
+                qos_profile=event_qos,
+            )
+            self._sub_diff_cursor_idx = self.create_subscription(
+                Float32,
+                self._params.diff_cursor_idx_topic,
+                self._diff_cursor_idx_callback,
+                qos_profile=QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+            )
+            self._sub_diff_reference_cursor_idx = self.create_subscription(
+                Float32,
+                self._params.diff_reference_cursor_idx_topic,
+                self._diff_reference_cursor_idx_callback,
+                qos_profile=QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+            )
+            self.get_logger().info(
+                "Using diffusion gripper event topics: "
+                f"indices={self._params.diff_event_indices_topic}, "
+                f"cursor={self._params.diff_cursor_idx_topic}, "
+                f"reference_cursor={self._params.diff_reference_cursor_idx_topic}"
+            )
 
         # Build phase->next map from the configured phase_sequence.
         seq = self._params.phase_sequence
@@ -159,6 +222,30 @@ class PickPlaceTaskManagerNode(Node):
         if isinstance(v, str):
             return v.strip().lower() in ("1", "true", "t", "yes", "y", "on")
         return bool(v)
+
+    def _diff_event_indices_callback(self, msg: Float32MultiArray) -> None:
+        if len(msg.data) < 2:
+            self.get_logger().warn("Ignoring diffusion event indices message with fewer than 2 values.")
+            return
+        close_idx = float(msg.data[0])
+        open_idx = float(msg.data[1])
+        n_waypoints = float(msg.data[2]) if len(msg.data) >= 3 else -1.0
+        self._diff_close_idx = close_idx if close_idx >= 0.0 else None
+        self._diff_open_idx = open_idx if open_idx >= 0.0 else None
+        self._diff_n_waypoints = n_waypoints if n_waypoints > 0.0 else None
+        self._diff_close_consumed = False
+        self._diff_open_consumed = False
+        self._diff_open_end_reached_wall = None
+        self.get_logger().info(
+            f"Updated diffusion gripper event indices: close_idx={self._diff_close_idx}, "
+            f"open_idx={self._diff_open_idx}, n_waypoints={self._diff_n_waypoints}"
+        )
+
+    def _diff_cursor_idx_callback(self, msg: Float32) -> None:
+        self._diff_cursor_idx = float(msg.data)
+
+    def _diff_reference_cursor_idx_callback(self, msg: Float32) -> None:
+        self._diff_reference_cursor_idx = float(msg.data)
 
     @staticmethod
     def _derive_arm_id(base_frame: str, ee_frame: str) -> str:
@@ -238,6 +325,9 @@ class PickPlaceTaskManagerNode(Node):
 
         self.declare_parameter("pos_tolerance", 0.02)
         self.declare_parameter("rot_tolerance_rad", 0.6)
+        self.declare_parameter("loose_postgrasp_retreat", False)
+        self.declare_parameter("postgrasp_retreat_pos_tolerance", 0.08)
+        self.declare_parameter("postgrasp_retreat_rot_tolerance_rad", 3.14)
         self.declare_parameter("phase_timeout_sec", 60.0)
         self.declare_parameter("loop_forever", True)
         self.declare_parameter(
@@ -252,8 +342,20 @@ class PickPlaceTaskManagerNode(Node):
 
         self.declare_parameter("gripper_open_width", 0.039)
         self.declare_parameter("gripper_open_effort", 10.0)
+        self.declare_parameter("gripper_open_speed", 0.2)
+        self.declare_parameter("gripper_open_action", "command")
         self.declare_parameter("gripper_close_width", 0.01)
         self.declare_parameter("gripper_close_effort", 30.0)
+        self.declare_parameter("use_diff_event_poses", True)
+        self.declare_parameter("diff_open_end_hold_sec", 0.5)
+        self.declare_parameter("diff_event_indices_topic", "/storm_pick_place/diff_gripper_event_indices")
+        self.declare_parameter("diff_cursor_idx_topic", "/storm_pick_place/diff_warmstart_cursor_idx")
+        self.declare_parameter(
+            "diff_reference_cursor_idx_topic",
+            "/storm_pick_place/diff_warmstart_reference_cursor_idx",
+        )
+        self.declare_parameter("run_logging_enabled", False)
+        self.declare_parameter("run_log_dir", "/workspace/data/real_robot_runs")
 
         # Ordered list of phase names that defines the per-cycle FSM. The cycle
         # starts at the first entry and restarts there after the last entry
@@ -307,6 +409,13 @@ class PickPlaceTaskManagerNode(Node):
             retreat_offset=arr("retreat_offset", 3),
             pos_tolerance=float(self.get_parameter("pos_tolerance").value),
             rot_tolerance_rad=float(self.get_parameter("rot_tolerance_rad").value),
+            loose_postgrasp_retreat=b("loose_postgrasp_retreat"),
+            postgrasp_retreat_pos_tolerance=float(
+                self.get_parameter("postgrasp_retreat_pos_tolerance").value
+            ),
+            postgrasp_retreat_rot_tolerance_rad=float(
+                self.get_parameter("postgrasp_retreat_rot_tolerance_rad").value
+            ),
             phase_timeout_sec=float(self.get_parameter("phase_timeout_sec").value),
             cycle_mode=str(self.get_parameter("cycle_mode").value),
             loop_forever=b("loop_forever"),
@@ -315,8 +424,19 @@ class PickPlaceTaskManagerNode(Node):
             armed=b("armed"),
             gripper_open_width=float(self.get_parameter("gripper_open_width").value),
             gripper_open_effort=float(self.get_parameter("gripper_open_effort").value),
+            gripper_open_speed=float(self.get_parameter("gripper_open_speed").value),
+            gripper_open_action=str(self.get_parameter("gripper_open_action").value),
             gripper_close_width=float(self.get_parameter("gripper_close_width").value),
             gripper_close_effort=float(self.get_parameter("gripper_close_effort").value),
+            use_diff_event_poses=b("use_diff_event_poses"),
+            diff_open_end_hold_sec=float(self.get_parameter("diff_open_end_hold_sec").value),
+            diff_event_indices_topic=str(self.get_parameter("diff_event_indices_topic").value),
+            diff_cursor_idx_topic=str(self.get_parameter("diff_cursor_idx_topic").value),
+            diff_reference_cursor_idx_topic=str(
+                self.get_parameter("diff_reference_cursor_idx_topic").value
+            ),
+            run_logging_enabled=b("run_logging_enabled"),
+            run_log_dir=str(self.get_parameter("run_log_dir").value),
             phase_sequence=self._parse_phase_sequence(),
         )
 
@@ -346,6 +466,8 @@ class PickPlaceTaskManagerNode(Node):
                 self._enter_phase(self._params.phase_sequence[0])
             return
 
+        self._record_run_log_sample()
+
         if self._phase in (Phase.DONE,):
             return
 
@@ -370,6 +492,26 @@ class PickPlaceTaskManagerNode(Node):
         self._current_goal_M = goal_M
         self._publish_goal(goal_M)
 
+        if self._phase in (Phase.PREGRASP, Phase.GRASP) and self._diff_close_event_due():
+            self.get_logger().info(
+                "Diffusion close event reached: "
+                f"cursor_idx={self._diff_cursor_idx:.2f}, close_idx={self._diff_close_idx:.2f}. "
+                "Entering close_gripper."
+            )
+            self._diff_close_consumed = True
+            self._enter_phase(Phase.CLOSE)
+            return
+        if self._diff_open_event_due():
+            self.get_logger().info(
+                "Diffusion open event reached: "
+                f"reference_cursor_idx={self._diff_reference_cursor_idx:.2f}, "
+                f"end_idx={float(self._diff_n_waypoints or 1.0) - 1.0:.2f}. "
+                "Entering open_gripper."
+            )
+            self._diff_open_consumed = True
+            self._enter_phase(Phase.OPEN)
+            return
+
         # Check convergence.
         ee_M = self._lookup_ee_in_base()
         if ee_M is None:
@@ -379,8 +521,72 @@ class PickPlaceTaskManagerNode(Node):
         rot_vec = pin.log3(goal_M.rotation.T @ ee_M.rotation)
         rot_err = float(np.linalg.norm(rot_vec))
 
-        if pos_err < self._params.pos_tolerance and rot_err < self._params.rot_tolerance_rad:
+        pos_tol, rot_tol = self._phase_tolerances(self._phase)
+        if pos_err < pos_tol and rot_err < rot_tol:
+            if (
+                self._phase == Phase.PLACE
+                and self._params.use_diff_event_poses
+                and self._diff_n_waypoints is not None
+                and not self._diff_open_consumed
+            ):
+                self.get_logger().info(
+                    "PLACE pose reached; waiting for diffusion cursor end before opening gripper.",
+                    throttle_duration_sec=1.0,
+                )
+                return
+            self.get_logger().info(
+                f"Phase {self._phase.value} reached: pos_err={pos_err:.3f} m, rot_err={rot_err:.3f} rad"
+            )
             self._advance_from(self._phase)
+        elif self._phase == Phase.GRASP:
+            self.get_logger().info(
+                f"Waiting for GRASP convergence: pos_err={pos_err:.3f} m "
+                f"(tol {self._params.pos_tolerance:.3f}), rot_err={rot_err:.3f} rad "
+                f"(tol {self._params.rot_tolerance_rad:.3f})",
+                throttle_duration_sec=1.0,
+            )
+
+    def _phase_tolerances(self, phase: Phase) -> tuple[float, float]:
+        if phase == Phase.POSTGRASP_RETREAT and self._params.loose_postgrasp_retreat:
+            return (
+                self._params.postgrasp_retreat_pos_tolerance,
+                self._params.postgrasp_retreat_rot_tolerance_rad,
+            )
+        return self._params.pos_tolerance, self._params.rot_tolerance_rad
+
+    def _diff_close_event_due(self) -> bool:
+        if not self._params.use_diff_event_poses:
+            return False
+        if self._diff_close_consumed:
+            return False
+        if self._diff_close_idx is None or self._diff_cursor_idx is None:
+            return False
+        return float(self._diff_cursor_idx) >= float(self._diff_close_idx)
+
+    def _diff_open_event_due(self) -> bool:
+        if not self._params.use_diff_event_poses:
+            return False
+        if self._diff_open_consumed:
+            return False
+        if not self._diff_close_consumed:
+            return False
+        if self._phase in (Phase.IDLE, Phase.DONE, Phase.CLOSE, Phase.OPEN):
+            return False
+        if self._diff_reference_cursor_idx is None or self._diff_n_waypoints is None:
+            return False
+        end_idx = max(0.0, float(self._diff_n_waypoints) - 1.0)
+        if float(self._diff_reference_cursor_idx) < end_idx:
+            return False
+        now = time.time()
+        if self._diff_open_end_reached_wall is None:
+            self._diff_open_end_reached_wall = now
+            self.get_logger().info(
+                "Diffusion reference cursor reached final waypoint: "
+                f"reference_cursor_idx={self._diff_reference_cursor_idx:.2f}, "
+                f"end_idx={end_idx:.2f}. Waiting {self._params.diff_open_end_hold_sec:.2f}s before opening."
+            )
+            return False
+        return (now - self._diff_open_end_reached_wall) >= self._params.diff_open_end_hold_sec
 
     def _enter_phase(self, phase: Phase) -> None:
         self._phase = phase
@@ -389,14 +595,20 @@ class PickPlaceTaskManagerNode(Node):
         self._phase_pub.publish(String(data=phase.value))
 
         if phase == Phase.PREGRASP:
+            self._start_run_log()
+            self._diff_close_consumed = False
+            self._diff_open_consumed = False
+            self._diff_open_end_reached_wall = None
             # Always start with open gripper.
             if self._params.armed:
-                self._gripper.command(
-                    position=self._params.gripper_open_width,
-                    max_effort=self._params.gripper_open_effort,
-                )
+                self._command_open_gripper()
         elif phase == Phase.CLOSE:
+            self._diff_close_consumed = True
             if self._params.armed:
+                self.get_logger().info(
+                    f"Commanding gripper close: width={self._params.gripper_close_width:.3f}, "
+                    f"effort={self._params.gripper_close_effort:.1f}"
+                )
                 # In simulation, only GripperCommand is typically available.
                 # On hardware, prefer the Franka Grasp action when available.
                 res = self._gripper.grasp(
@@ -405,16 +617,44 @@ class PickPlaceTaskManagerNode(Node):
                     timeout_sec=0.2,
                 )
                 if res is None:
+                    self.get_logger().info("Grasp action unavailable; falling back to GripperCommand close.")
                     self._gripper.command(
                         position=self._params.gripper_close_width,
                         max_effort=self._params.gripper_close_effort,
                     )
+            else:
+                self.get_logger().info("Skipping gripper close because armed=false.")
+        elif phase == Phase.PLACE:
+            self._diff_open_end_reached_wall = None
         elif phase == Phase.OPEN:
+            self._finish_run_log()
             if self._params.armed:
-                self._gripper.command(
-                    position=self._params.gripper_open_width,
-                    max_effort=self._params.gripper_open_effort,
-                )
+                self._command_open_gripper()
+
+    def _command_open_gripper(self) -> None:
+        action = self._params.gripper_open_action.strip().lower()
+        if action == "move":
+            self.get_logger().info(
+                f"Commanding gripper open via Move: width={self._params.gripper_open_width:.3f}, "
+                f"speed={self._params.gripper_open_speed:.3f}"
+            )
+            self._gripper.move(
+                width=self._params.gripper_open_width,
+                speed=self._params.gripper_open_speed,
+            )
+            return
+        if action != "command":
+            self.get_logger().warn(
+                f"Unknown gripper_open_action={self._params.gripper_open_action!r}; using command."
+            )
+        self.get_logger().info(
+            f"Commanding gripper open via GripperCommand: width={self._params.gripper_open_width:.3f}, "
+            f"effort={self._params.gripper_open_effort:.1f}"
+        )
+        self._gripper.command(
+            position=self._params.gripper_open_width,
+            max_effort=self._params.gripper_open_effort,
+        )
 
     def _advance_from(self, phase: Phase) -> None:
         # Auto-inserted post-cycle HOME (when cycle_mode='home' but HOME wasn't
@@ -454,6 +694,132 @@ class PickPlaceTaskManagerNode(Node):
                 f"Completed cycle {self._completed_cycles}. Restarting phase_sequence."
             )
         self._enter_phase(self._params.phase_sequence[0])
+
+    def _start_run_log(self) -> None:
+        if not self._params.run_logging_enabled:
+            return
+        self._run_log_active = True
+        self._run_log_rows = []
+        self._run_log_start_wall = time.time()
+        self._run_log_last_wall = None
+        self._run_log_last_pos = None
+        self._run_log_path_length = 0.0
+        self._run_log_index += 1
+        self.get_logger().info(
+            f"Started run log #{self._run_log_index}: dir={self._params.run_log_dir}"
+        )
+        self._record_run_log_sample()
+
+    def _record_run_log_sample(self) -> None:
+        if not self._run_log_active or self._run_log_start_wall is None:
+            return
+        ee_M = self._lookup_ee_in_base()
+        if ee_M is None:
+            return
+
+        now = time.time()
+        pos = np.asarray(ee_M.translation, dtype=np.float64).reshape(3)
+        if self._run_log_last_wall is None or self._run_log_last_pos is None:
+            dt = 0.0
+            ds = 0.0
+            speed = 0.0
+        else:
+            dt = max(0.0, now - self._run_log_last_wall)
+            ds = float(np.linalg.norm(pos - self._run_log_last_pos))
+            speed = ds / dt if dt > 1.0e-9 else 0.0
+            if math.isfinite(ds):
+                self._run_log_path_length += ds
+
+        self._run_log_last_wall = now
+        self._run_log_last_pos = pos.copy()
+        self._run_log_rows.append(
+            {
+                "wall_time": now,
+                "t": now - self._run_log_start_wall,
+                "phase": self._phase.value,
+                "x": float(pos[0]),
+                "y": float(pos[1]),
+                "z": float(pos[2]),
+                "dt": float(dt),
+                "ds": float(ds),
+                "ee_linear_speed": float(speed),
+                "path_length": float(self._run_log_path_length),
+            }
+        )
+
+    def _finish_run_log(self) -> None:
+        if not self._run_log_active or self._run_log_start_wall is None:
+            return
+        self._record_run_log_sample()
+        end_wall = time.time()
+        duration = end_wall - self._run_log_start_wall
+        self._run_log_active = False
+
+        if not self._run_log_rows:
+            self.get_logger().warn("Run log had no EE samples; skipping file write.")
+            return
+
+        speeds = [float(row["ee_linear_speed"]) for row in self._run_log_rows]
+        mean_speed = float(np.mean(speeds)) if speeds else 0.0
+        max_speed = float(np.max(speeds)) if speeds else 0.0
+
+        log_dir = Path(os.path.expanduser(self._params.run_log_dir))
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            self.get_logger().error(f"Failed to create run log dir '{log_dir}': {exc}")
+            return
+
+        stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(self._run_log_start_wall))
+        stem = f"run_{stamp}_{self._run_log_index:03d}"
+        csv_path = log_dir / f"{stem}.csv"
+        json_path = log_dir / f"{stem}.json"
+
+        fieldnames = [
+            "wall_time",
+            "t",
+            "phase",
+            "x",
+            "y",
+            "z",
+            "dt",
+            "ds",
+            "ee_linear_speed",
+            "path_length",
+        ]
+        try:
+            with csv_path.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(f, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(self._run_log_rows)
+            with json_path.open("w", encoding="utf-8") as f:
+                json.dump(
+                    {
+                        "run_index": self._run_log_index,
+                        "start_wall_time": self._run_log_start_wall,
+                        "end_wall_time": end_wall,
+                        "duration_sec_until_open_gripper": float(duration),
+                        "traverse_length_m": float(self._run_log_path_length),
+                        "mean_ee_linear_speed_mps": mean_speed,
+                        "max_ee_linear_speed_mps": max_speed,
+                        "num_samples": len(self._run_log_rows),
+                        "base_frame": self._params.base_frame,
+                        "ee_frame": self._params.ee_frame,
+                        "phase_sequence": [p.value for p in self._params.phase_sequence],
+                        "csv": str(csv_path),
+                    },
+                    f,
+                    indent=2,
+                )
+        except OSError as exc:
+            self.get_logger().error(f"Failed to write run log '{stem}': {exc}")
+            return
+
+        self.get_logger().info(
+            f"Saved run log: duration={duration:.3f}s, "
+            f"traverse_length={self._run_log_path_length:.3f}m, "
+            f"mean_ee_speed={mean_speed:.3f}m/s, csv={csv_path}, summary={json_path}"
+        )
 
     def _compute_phase_goal(self, phase: Phase) -> Optional[pin.SE3]:
         pick_frame, pick_xyzquat, place_frame, place_xyzquat = self._active_pick_place_targets()
@@ -522,7 +888,6 @@ class PickPlaceTaskManagerNode(Node):
         msg.header.frame_id = self._params.base_frame
         msg.pose = se3_to_pose_msg(goal_M)
         self._goal_pub.publish(msg)
-
 
 def main(args=None) -> None:
     rclpy.init(args=args)

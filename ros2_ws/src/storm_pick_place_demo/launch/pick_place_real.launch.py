@@ -115,7 +115,18 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     diff_str = context.perform_substitution(LaunchConfiguration("diff"))
-    storm_task_file = "franka_reacher_diff.yml" if diff_str == "true" else "franka_reacher_vanilla.yml"
+    pth_str = context.perform_substitution(LaunchConfiguration("pth"))
+    if pth_str == "true" and diff_str != "true":
+        raise RuntimeError("pth:=true requires diff:=true because PTH-MPPI scales diffusion-guided MPPI rollouts.")
+    if pth_str == "true":
+        storm_task_file = "franka_reacher_pth.yml"
+        run_log_dir = "/workspace/data/real_robot_runs/pth_mppi"
+    elif diff_str == "true":
+        storm_task_file = "franka_reacher_diff.yml"
+        run_log_dir = "/workspace/data/real_robot_runs/diff_mppi"
+    else:
+        storm_task_file = "franka_reacher_vanilla.yml"
+        run_log_dir = "/workspace/data/real_robot_runs/vanilla_mppi"
     bridge_yaml_basename = (
         "storm_mppi_planner_params_diff.yaml" if diff_str == "true"
         else "storm_mppi_planner_params.yaml"
@@ -123,6 +134,13 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     storm_yaml = PathJoinSubstitution(
         [FindPackageShare("storm_agimus_bridge"), "config", bridge_yaml_basename]
     )
+    pth_scale_mode = context.perform_substitution(LaunchConfiguration("pth_scale_mode"))
+    pth_apply_to = context.perform_substitution(LaunchConfiguration("pth_apply_to"))
+    pth_param = {
+        "pth_mppi.enabled": pth_str == "true",
+        "pth_mppi.scale_mode": pth_scale_mode,
+        "pth_mppi.apply_to": pth_apply_to,
+    }
     storm_planner_node = Node(
         package="storm_agimus_bridge",
         executable="storm_mppi_planner_node",
@@ -134,6 +152,7 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
                 "storm_world": world_basename,
                 "storm_task_file": storm_task_file,
             },
+            pth_param,
         ],
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
@@ -146,7 +165,17 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         package="storm_pick_place_demo",
         executable="pick_place_task_manager_node",
         name="pick_place_task_manager",
-        parameters=[task_yaml, {"armed": armed_param, "auto_start": armed_param}],
+        parameters=[
+            task_yaml,
+            {
+                "armed": armed_param,
+                "auto_start": armed_param,
+                "gripper_open_action": "move",
+                "run_logging_enabled": True,
+                "run_log_dir": run_log_dir,
+                "loose_postgrasp_retreat": pth_str == "true",
+            },
+        ],
         output="screen",
     )
 
@@ -211,6 +240,24 @@ def generate_launch_description():
             default_value="false",
             description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
             choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "pth",
+            default_value="false",
+            description="Enable precision-head uncertainty scaling for PTH-MPPI. Requires diff:=true.",
+            choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "pth_scale_mode",
+            default_value="per_joint",
+            description="PTH scaling mode.",
+            choices=["scalar", "per_joint"],
+        ),
+        DeclareLaunchArgument(
+            "pth_apply_to",
+            default_value="dense",
+            description="Where to apply PTH scaling.",
+            choices=["dense", "knot"],
         ),
     ]
     return LaunchDescription(declared_arguments + generate_default_franka_args() + [OpaqueFunction(function=launch_setup)])
