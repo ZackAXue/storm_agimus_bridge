@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from control_msgs.action import GripperCommand
-from franka_msgs.action import Grasp
+from franka_msgs.action import Grasp, Move
 from rclpy.action import ActionClient
 from rclpy.node import Node
 
@@ -14,6 +14,7 @@ class FrankaGripperClient:
         prefix = f"/{arm_id}_gripper"
         self._gripper_cmd_client = ActionClient(self._node, GripperCommand, f"{prefix}/gripper_action")
         self._grasp_client = ActionClient(self._node, Grasp, f"{prefix}/grasp")
+        self._move_client = ActionClient(self._node, Move, f"{prefix}/move")
 
     def command(self, position: float, max_effort: float, timeout_sec: float = 2.0):
         goal_msg = GripperCommand.Goal()
@@ -25,6 +26,17 @@ class FrankaGripperClient:
             self._node.get_logger().error("Timeout waiting for gripper_action server.")
             return None
         return self._gripper_cmd_client.send_goal_async(goal_msg)
+
+    def move(self, width: float, speed: float = 0.2, timeout_sec: float = 2.0):
+        goal_msg = Move.Goal()
+        goal_msg.width = float(width)
+        goal_msg.speed = float(speed)
+
+        self._node.get_logger().info("Waiting for move server...")
+        if not self._move_client.wait_for_server(timeout_sec=timeout_sec):
+            self._node.get_logger().error("Timeout waiting for move server.")
+            return None
+        return self._move_client.send_goal_async(goal_msg)
 
     def grasp(
         self,

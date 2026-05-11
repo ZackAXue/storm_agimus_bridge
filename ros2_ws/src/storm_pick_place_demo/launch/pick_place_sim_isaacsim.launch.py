@@ -167,7 +167,11 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         parameters=[
             {"use_sim_time": True},
             task_yaml,
-            {"armed": armed_param, "auto_start": armed_param},
+            {
+                "armed": armed_param,
+                "auto_start": armed_param,
+                "loose_postgrasp_retreat": pth_str == "true",
+            },
             {"n_cycles": n_cycles_param},
         ],
         output="screen",
