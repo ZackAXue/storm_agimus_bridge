@@ -158,7 +158,7 @@ cost:
   state_bound:
     weight: 1000.0
     gaussian_params: {'n':0, 'c':0.0, 's':0, 'r':10.0}
-    bound_thresh: 0.15
+    bound_thresh: 0.05
   
   retract_state : [0.00, 0.0, 0.00, -1.5, 0.00, 2.0, 0.0]
   retract_weight: [1.0, 1.0, 1.0, 1.0, 1.0, 1.0,1.0]
@@ -173,7 +173,7 @@ mppi:
   beta              : 0.7
   alpha             : 1
   num_particles     : 1000 #10000
-  update_cov        : True
+  update_cov        : False
   cov_type          : 'full_AxA' # 
   kappa             : 0.005
   null_act_frac     : 0.01
@@ -192,11 +192,11 @@ mppi:
 
   cat_primitive_collision:
     enabled: true
-    p_max: 0.07
+    p_max: 0.05
     tau_c: 0.95
     tau_b: 0.95 # Shift used in both cats
     eps: 1.0e-6
-    distance_threshold: 0.05
+    distance_threshold: 0.02
     violation_clip_max: 0.2
     violation_scale: 0.25
 
