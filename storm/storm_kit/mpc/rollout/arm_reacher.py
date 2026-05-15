@@ -129,6 +129,7 @@ class ArmReacher(ArmBase):
         goal_ee_quat=None,
         diff_ref_q=None,
         diff_ref_weight=None,
+        goal_pose_ori_weight=None,
         world_params=None,
         dynamic_world_spheres=None,
     ):
@@ -167,6 +168,8 @@ class ArmReacher(ArmBase):
             self.diff_ref_q = torch.as_tensor(diff_ref_q, **self.tensor_args)
         if diff_ref_weight is not None:
             self.diff_ref_weight = float(diff_ref_weight)
+        if goal_pose_ori_weight is not None:
+            self.goal_cost.weight[0] = float(goal_pose_ori_weight)
         
         return True
     

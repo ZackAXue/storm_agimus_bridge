@@ -26,7 +26,7 @@ pick_place_task_manager:
     pregrasp_offset: [-0.10, 0.0, 0.0]
     preplace_offset: [0.0, 0.2, 0.0]
     # Pure -x back-out, no y motion. Lands at (0.4218, -0.1711, 0.73).
-    postgrasp_retreat_offset: [-0.38, 0.0, 0.05]
+    postgrasp_retreat_offset: [-0.32, 0.0, 0.04]
     retreat_offset: [-0.20, 0.0, 0.0]
 
     pos_tolerance: 0.02
