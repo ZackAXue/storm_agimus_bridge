@@ -1,0 +1,19 @@
+object_manager:
+  ros__parameters:
+    base_frame: fer_link0
+    objects_markers_topic: /storm_pick_place/objects_markers
+
+    # Tomato can on the middle shelf layer, on top of rice noodle.
+    pick_frame: fer_link0
+    pick_xyzquat: [0.735, -0.018, 0.707, 0.0, 0.0, 0.0, 1.0]
+    pick_dims: [0.057, 0.057, 0.041]
+
+    # Place target on the shelf upper (3rd) layer.
+    place_frame: fer_link0
+    place_xyzquat: [0.5400, -0.1511, 0.93, 0.0, 0.0, 0.0, 1.0]
+    place_dims: [0.057, 0.057, 0.02]
+
+    barrier_enabled: false
+    barrier_height: 2.0
+
+    publish_rate_hz: 10.0

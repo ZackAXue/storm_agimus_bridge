@@ -18,7 +18,7 @@ from launch_ros.substitutions import FindPackageShare
 from agimus_demos_common.launch_utils import generate_default_franka_args, generate_include_launch
 from agimus_demos_common.static_transform_publisher_node import static_transform_publisher_node
 
-_TASK_TO_FILES: dict[str, tuple[str, str, str]] = {
+_TASK_TO_FILES: dict[str, tuple] = {
     "floor": (
         "object_manager_params.yaml",
         "pick_place_task_manager_params.yaml",
@@ -38,6 +38,13 @@ _TASK_TO_FILES: dict[str, tuple[str, str, str]] = {
         "object_manager_params_shelf_mustard.yaml",
         "pick_place_task_manager_params_shelf_mustard_direct.yaml",
         "pick_place_world_shelf.yml",
+    ),
+    "shelf_tomato": (
+        "object_manager_params_shelf_tomato.yaml",
+        "pick_place_task_manager_params_shelf_tomato.yaml",
+        "pick_place_world_shelf_tomato.yml",
+        "franka_reacher_vanilla_tomato.yml",
+        "storm_mppi_planner_params_diff_tomato.yaml",
     ),
 }
 
@@ -82,7 +89,10 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
     )
 
     task_str = context.perform_substitution(LaunchConfiguration("task"))
-    obj_basename, task_basename, world_basename = _TASK_TO_FILES[task_str]
+    task_files = _TASK_TO_FILES[task_str]
+    obj_basename, task_basename, world_basename = task_files[0], task_files[1], task_files[2]
+    storm_task_file_override = task_files[3] if len(task_files) > 3 else None
+    diff_bridge_override = task_files[4] if len(task_files) > 4 else None
 
     arm_id_str = context.perform_substitution(arm_id)
     base_frame = f"{arm_id_str}_link0"
@@ -113,12 +123,19 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
 
     diff_str = context.perform_substitution(LaunchConfiguration("diff"))
     pth_str = context.perform_substitution(LaunchConfiguration("pth"))
+    controller_str = context.perform_substitution(LaunchConfiguration("controller"))
     if pth_str == "true" and diff_str != "true":
         raise RuntimeError("pth:=true requires diff:=true because PTH-MPPI scales diffusion-guided MPPI rollouts.")
+    if controller_str == "diff_spline" and diff_str != "true":
+        raise RuntimeError("controller:=diff_spline requires diff:=true.")
+    if controller_str == "diff_spline" and pth_str == "true":
+        raise RuntimeError("controller:=diff_spline executes the diffusion spline directly; pth:=true is meaningless.")
     if pth_str == "true":
         storm_task_file = "franka_reacher_pth.yml"
     elif diff_str == "true":
         storm_task_file = "franka_reacher_diff.yml"
+    elif storm_task_file_override:
+        storm_task_file = storm_task_file_override
     else:
         storm_task_file = "franka_reacher_vanilla.yml"
     bridge_yaml_basename = (
@@ -137,21 +154,35 @@ def launch_setup(context: LaunchContext, *args, **kwargs) -> list[LaunchDescript
         "pth_mppi.scale_mode": pth_scale_mode,
         "pth_mppi.apply_to": pth_apply_to,
     }
+    storm_planner_params = [
+        {"use_sim_time": True},
+        storm_yaml,
+        {
+            "armed": armed_param,
+            "storm_world": world_basename,
+            "storm_task_file": storm_task_file,
+        },
+        viz_rollouts_param,
+        pth_param,
+    ]
+    if diff_str == "true" and diff_bridge_override:
+        diff_override_yaml = PathJoinSubstitution(
+            [FindPackageShare("storm_agimus_bridge"), "config", diff_bridge_override]
+        )
+        storm_planner_params.append(diff_override_yaml)
+    planner_executable = (
+        "diff_spline_executor_node" if controller_str == "diff_spline"
+        else "storm_mppi_planner_node"
+    )
+    planner_name = (
+        "diff_spline_executor" if controller_str == "diff_spline"
+        else "storm_mppi_planner"
+    )
     storm_planner_node = Node(
         package="storm_agimus_bridge",
-        executable="storm_mppi_planner_node",
-        name="storm_mppi_planner",
-        parameters=[
-            {"use_sim_time": True},
-            storm_yaml,
-            {
-                "armed": armed_param,
-                "storm_world": world_basename,
-                "storm_task_file": storm_task_file,
-            },
-            viz_rollouts_param,
-            pth_param,
-        ],
+        executable=planner_executable,
+        name=planner_name,
+        parameters=storm_planner_params,
         output="screen",
         remappings=[("robot_description", "robot_description_with_collision")],
     )
@@ -244,6 +275,12 @@ def generate_launch_description():
             default_value="false",
             description="Enable diffusion warm-start of MPPI (intended for shelf_mustard tasks).",
             choices=["true", "false"],
+        ),
+        DeclareLaunchArgument(
+            "controller",
+            default_value="mppi",
+            description="Arm controller: mppi=STORM MPPI, diff_spline=execute the diffusion spline directly (no MPPI).",
+            choices=["mppi", "diff_spline"],
         ),
         DeclareLaunchArgument(
             "pth",

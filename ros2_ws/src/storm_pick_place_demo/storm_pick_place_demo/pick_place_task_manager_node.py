@@ -602,6 +602,14 @@ class PickPlaceTaskManagerNode(Node):
             # Always start with open gripper.
             if self._params.armed:
                 self._command_open_gripper()
+        elif phase == Phase.GRASP:
+            if self._params.phase_sequence[0] == Phase.GRASP.value:
+                self._start_run_log()
+                self._diff_close_consumed = False
+                self._diff_open_consumed = False
+                self._diff_open_end_reached_wall = None
+                if self._params.armed:
+                    self._command_open_gripper()
         elif phase == Phase.CLOSE:
             self._diff_close_consumed = True
             if self._params.armed:
