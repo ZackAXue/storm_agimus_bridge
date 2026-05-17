@@ -112,6 +112,11 @@ ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true 
 
 # Debug MPPI top-K rollout paths in RViz.
 ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_mustard_direct diff:=true viz_rollouts:=true
+
+# Pure diffusion-spline execution (no MPPI). Samples one diffusion trajectory at
+# arming and tracks the cubic spline directly through the LFC. Used for the
+# shelf_tomato task and any future "play the diffusion plan as-is" workflow.
+ros2 launch storm_pick_place_demo pick_place_sim_isaacsim.launch.py armed:=true with_rviz:=true gz_headless:=true task:=shelf_tomato diff:=true controller:=diff_spline
 ```
 
 Common `pick_place_sim_isaacsim.launch.py` arguments:
@@ -120,9 +125,10 @@ Common `pick_place_sim_isaacsim.launch.py` arguments:
 | --- | --- | --- |
 | `armed` | `true` | `true` / `false`; when false, planner and gripper commands are disarmed. |
 | `with_rviz` | `true` | `true` / `false`; launches the bundled `pick_place.rviz`. |
-| `task` | `floor` | `floor`, `shelf`, `shelf_mustard_retreat`, `shelf_mustard_direct`. |
+| `task` | `floor` | `floor`, `shelf`, `shelf_mustard_retreat`, `shelf_mustard_direct`, `shelf_tomato`. |
 | `n_cycles` | `-1` | Positive values stop after that many cycles; `-1` preserves YAML loop behavior. |
 | `diff` | `false` | Enables diffusion warm-start and uses `storm_mppi_planner_params_diff.yaml`. |
+| `controller` | `mppi` | `mppi` runs STORM MPPI; `diff_spline` executes the diffusion-sampled joint spline directly through LFC (no MPPI). Requires `diff:=true`. |
 | `pth` | `false` | Enables PTH-MPPI; requires `diff:=true`. |
 | `pth_scale_mode` | `per_joint` | `scalar` or `per_joint`. |
 | `pth_apply_to` | `dense` | `dense` or `knot`. |
